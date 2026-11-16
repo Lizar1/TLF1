@@ -17,4 +17,12 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  server: {
+    // Listen on all network interfaces, so other devices on the same Wi-Fi
+    // can open the site at http://<this computer's IP>:5173
+    host: true,
+    port: 5173,
+    // Stop with an error if port 5173 is busy, instead of silently moving to another port.
+    strictPort: true,
+  },
 })
