@@ -1,9 +1,19 @@
-import { Link, NavLink, Outlet } from "react-router-dom"
+import { useState } from "react"
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
-import { Coins, LayoutDashboard, Layers, ExternalLink, ArrowLeft } from "lucide-react"
+import { Coins, LayoutDashboard, Layers, ExternalLink, ArrowLeft, LogOut } from "lucide-react"
+import { clearUsername, getUsername } from "@/lib/auth"
 import { config } from "@/lib/config"
 
 export default function AppLayout() {
+  const navigate = useNavigate()
+  const [username] = useState(getUsername)
+
+  const handleLogout = () => {
+    clearUsername()
+    navigate("/")
+  }
+
   const navLinkClass = ({ isActive }) =>
     `inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
       isActive
@@ -64,6 +74,22 @@ export default function AppLayout() {
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </Button>
+
+            {username ? (
+              <>
+                <span className="max-w-32 truncate text-sm font-semibold" title={username}>
+                  Hello, {username}
+                </span>
+                <Button variant="outline" size="sm" onClick={handleLogout} className="gap-1.5">
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Log out</span>
+                </Button>
+              </>
+            ) : (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/login">Log in</Link>
+              </Button>
+            )}
           </div>
         </div>
       </header>

@@ -4,9 +4,9 @@ import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { CircleAlert, CircleCheck, Coins, Store, TrendingUp, Users, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { config } from "@/lib/config"
+import { API_BASE, config } from "@/lib/config"
 
-const { brandName, apiBaseUrl, stats, reviews } = config
+const { brandName, stats, reviews } = config
 
 // One tile per question an adult would ask. "span" is the tile's width on wide screens,
 // where the grid has six columns.
@@ -138,7 +138,7 @@ function StayUpdated() {
     setStatus("sending")
 
     try {
-      const response = await fetch(`${apiBaseUrl}/api/wishlist`, {
+      const response = await fetch(`${API_BASE}/api/wishlist`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }),
