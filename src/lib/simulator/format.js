@@ -1,0 +1,88 @@
+// Number formatting for the business simulator dashboard.
+
+const MINUS = "−"
+
+export function formatEur(value, digits = 2) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—"
+  const sign = value < -0.0049 ? MINUS : ""
+  return `${sign}€${Math.abs(value).toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`
+}
+
+export function formatCoins(value) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—"
+  const digits = Math.abs(value) >= 100 ? 0 : 1
+  return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}M`
+}
+
+export function formatPrice(value) {
+  return `€${value.toFixed(4)}`
+}
+
+export function formatPercent(value, digits = 0) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—"
+  const sign = value < 0 ? MINUS : ""
+  return `${sign}${Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: digits })}%`
+}
+
+export function formatCount(value) {
+  return Math.round(value).toLocaleString("en-US")
+}
+
+// ---------- Accounts panel style: "2 585M", "€1 195.51", spaces between thousands. ----------
+
+const NBSP = " "
+
+function grouped(value, digits) {
+  const [whole, fraction] = Math.abs(value).toFixed(digits).split(".")
+  const withSpaces = whole.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP)
+  return fraction ? `${withSpaces}.${fraction}` : withSpaces
+}
+
+function signed(value, text) {
+  return value < 0 && Number(text.replace(/[^\d.]/g, "")) !== 0 ? `${MINUS}${text}` : text
+}
+
+const missing = (value) => value === null || value === undefined || Number.isNaN(value)
+
+// Millions of coins. Whole numbers from 10M up, one decimal below that.
+export function panelM(value) {
+  if (missing(value)) return "—"
+  if (Math.abs(value) < 0.05) return "0M"
+  const digits = Math.abs(value) >= 10 ? 0 : 1
+  return `${signed(value, grouped(value, digits))}M`
+}
+
+export function panelEur(value, digits = 2) {
+  if (missing(value)) return "—"
+  return signed(value, `€${grouped(value, digits)}`)
+}
+
+export function panelInt(value) {
+  if (missing(value)) return "—"
+  return signed(value, grouped(Math.round(value), 0))
+}
+
+export function panelGb(value) {
+  return `${grouped(value, 1)}${NBSP}GB`
+}
+
+// Simulated minutes as "8 d 19 h", "3 h 20 min" or "12 min".
+export function panelDuration(minutes) {
+  const total = Math.max(0, Math.floor(minutes))
+  const days = Math.floor(total / 1440)
+  const hours = Math.floor((total % 1440) / 60)
+  const mins = total % 60
+  if (days > 0) return `${days} d ${hours} h`
+  if (hours > 0) return `${hours} h ${mins} min`
+  return `${mins} min`
+}
+
+export function panelAgo(seconds) {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s ago`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`
+  return `${Math.floor(seconds / 86400)} d ago`
+}

@@ -18,6 +18,10 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
+        // Accounts panel: teal primary and white secondary buttons, as in the real panel.
+        panel: "rounded-[10px] bg-p-accent font-semibold text-p-accent-fg hover:bg-p-accent/90",
+        "panel-outline":
+          "rounded-[10px] border-p-line bg-p-surface font-semibold text-p-fg shadow-xs hover:bg-p-surface-2",
       },
       size: {
         default:
