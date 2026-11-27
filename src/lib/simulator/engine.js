@@ -19,6 +19,8 @@ export function defaultSettings() {
     vps: C.START_VPS,
     price: C.DEFAULT_PRICE,
     autoPrice: false,
+    autoMin: C.AUTO_PRICE_FLOOR,
+    autoMax: C.AUTO_PRICE_CEILING,
     verbose: true,
   }
 }
@@ -50,6 +52,8 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const round = (value, step) => Math.round(value / step) * step
 const perItem = (make) => Object.fromEntries(C.ITEMS.map((item) => [item.id, make(item)]))
 const formatCash = (euros) => `€${euros.toFixed(2)}`
+// Lot prices are kept per 1 000 coins; the marketplace shows them per 1M coins.
+const formatPerMillion = (price) => `€${(price * 1000).toFixed(2)}`
 
 export function botName(slot) {
   return `bot_${String(slot + 1).padStart(2, "0")}`
@@ -179,6 +183,14 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     cash: C.START_CASH,
     bank: 0,
     competitor: C.COMPETITOR_BASE,
+    competitorName: "",
+    sellers: C.SELLERS.map((seller) => ({ ...seller, price: C.COMPETITOR_BASE + seller.offset, online: true })),
+    autoValue: null,
+    autoNextAt: -1,
+    priceChange: null,
+    orders: [],
+    nextOrder: 1001,
+    days: [],
     price: C.DEFAULT_PRICE,
     demandFactor: 1,
     online: 0,
@@ -200,6 +212,7 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
   // A new game starts empty: no accounts, no proxies, no history. Charts fill in as time passes.
   // Only the item prices on the auction have a first sample, because the market exists without you.
   state.online = computeOnline(state, state.minute)
+  pickCompetitor(state)
   samplePrices(state)
   markHour(state)
   allocate(state, settings)
@@ -299,9 +312,25 @@ function computeOnline(state, minute) {
   return Math.round(online * (1 + 0.01 * noise(state)))
 }
 
+// The competitor is the cheapest seller who is online, delivers at once and has enough reviews.
+function pickCompetitor(state) {
+  const counted = state.sellers.filter(
+    (seller) => seller.online && seller.instant && seller.reviews >= C.COMPETITOR_MIN_REVIEWS
+  )
+  const pool = counted.length > 0 ? counted : state.sellers
+  const cheapest = pool.reduce((best, seller) => (seller.price < best.price ? seller : best))
+  state.competitor = cheapest.price
+  state.competitorName = cheapest.name
+}
+
+function autoPriceFor(state, settings) {
+  return clamp(round(state.competitor - C.AUTO_PRICE_UNDERCUT, 0.0001), settings.autoMin, settings.autoMax)
+}
+
+// My lot price per unit (1 000 coins). Auto-price keeps the value it last picked until it looks again.
 export function marketPrice(state, settings) {
   if (!settings.autoPrice) return settings.price
-  return Math.max(C.AUTO_PRICE_FLOOR, round(state.competitor - C.AUTO_PRICE_UNDERCUT, 0.0001))
+  return state.autoValue ?? autoPriceFor(state, settings)
 }
 
 export function demandFactorFor(price, competitor) {
@@ -394,13 +423,18 @@ function closeHour(state) {
     }
   }
 
-  // The competitor's price drifts, pulled back towards its usual level.
-  const pull = C.COMPETITOR_PULL * (C.COMPETITOR_BASE - state.competitor)
-  state.competitor = clamp(
-    round(state.competitor + pull + C.COMPETITOR_NOISE * noise(state), 0.0001),
-    C.COMPETITOR_MIN,
-    C.COMPETITOR_MAX
-  )
+  // Every seller's price drifts around their usual level, and sellers come and go.
+  for (const seller of state.sellers) {
+    const usual = C.COMPETITOR_BASE + seller.offset
+    const pull = C.COMPETITOR_PULL * (usual - seller.price)
+    seller.price = clamp(
+      round(seller.price + pull + C.COMPETITOR_NOISE * noise(state), 0.0001),
+      C.COMPETITOR_MIN,
+      C.COMPETITOR_MAX
+    )
+    seller.online = random(state) < C.SELLER_ONLINE_CHANCE
+  }
+  pickCompetitor(state)
 
   if (state.minute >= state.spikeUntil && random(state) < C.SPIKE_CHANCE_PER_HOUR) {
     state.spikeUntil = state.minute + C.SPIKE_MINUTES
@@ -409,6 +443,7 @@ function closeHour(state) {
 }
 
 function closeDay(state) {
+  pushCapped(state.days, { day: dayOf(state.minute - 1), ...state.today }, C.DAYS_KEPT)
   state.yesterday = state.today
   state.today = emptyDay()
   for (const account of state.accounts) {
@@ -701,6 +736,14 @@ export function stepMinute(state, settings) {
   }
 
   // 5. Buyers on the marketplace. Cheaper than the competitor means more orders.
+  if (settings.autoPrice && minute >= state.autoNextAt) {
+    const next = autoPriceFor(state, settings)
+    if (state.autoValue !== null && Math.abs(next - state.autoValue) >= 0.00005) {
+      logEvent(state, `Auto-price: lot price ${formatPerMillion(state.autoValue)} → ${formatPerMillion(next)} per 1M coins`, "info", "", "settings")
+    }
+    state.autoValue = next
+    state.autoNextAt = minute + C.AUTO_PRICE_EVERY_MINUTES
+  }
   state.price = marketPrice(state, settings)
   state.demandFactor = demandFactorFor(state.price, state.competitor)
   const demandPerHour = C.BASE_DEMAND_PER_HOUR * onlineFactor * state.demandFactor
@@ -716,7 +759,9 @@ export function stepMinute(state, settings) {
       addTo("revenue", euros, state.today, state.hour, state.totals)
       addTo("coinsSold", size, state.today, state.hour, state.totals)
       addTo("orders", 1, state.today, state.hour, state.totals)
-      if (verbose) logEvent(state, `Marketplace order: ${panelCoins(size)} for ${formatCash(euros)}`, "money", "", "market")
+      state.orders.unshift({ id: state.nextOrder++, minute, coins: size, price: state.price, euros })
+      if (state.orders.length > C.MAX_ORDERS_KEPT) state.orders.length = C.MAX_ORDERS_KEPT
+      if (verbose) logEvent(state, `Marketplace order #${state.orders[0].id}: ${panelCoins(size)} for ${formatCash(euros)}`, "money", "", "market")
     } else {
       addTo("missedOrders", 1, state.today, state.hour, state.totals)
       if (verbose) {
@@ -989,6 +1034,45 @@ export function setBotItems(state, settings, slot, items) {
   return { ok: true }
 }
 
+// "Change price" on the Marketplace tab. `price` is per unit (1 000 coins). A change of more than 30%
+// needs confirm: true, like the real panel. The caller stores the new price in the settings.
+export function checkLotPrice(state, settings, price, confirm = false) {
+  if (!(price >= C.PRICE_MIN && price <= C.PRICE_MAX)) {
+    return {
+      ok: false,
+      error: `The price must be between ${formatPerMillion(C.PRICE_MIN)} and ${formatPerMillion(C.PRICE_MAX)} per 1M coins.`,
+    }
+  }
+  const current = marketPrice(state, settings)
+  if (Math.abs(price - current) < 1e-9) return { ok: false, error: "This is already the lot price." }
+  const change = Math.abs(price - current) / current
+  if (change > C.PRICE_CONFIRM_CHANGE && !confirm) {
+    return { ok: false, needsConfirm: true, error: `That is a ${Math.round(change * 100)}% change. Press again to confirm.` }
+  }
+  state.priceChange = { from: current, to: price, minute: state.minute }
+  logEvent(state, `Lot price changed: ${formatPerMillion(current)} → ${formatPerMillion(price)} per 1M coins`, "info", "", "settings")
+  return { ok: true }
+}
+
+// Auto-price settings: min and max per unit. Turning it on picks a price at once.
+export function checkAutoPrice(state, settings, { enabled, min, max }) {
+  if (!(min >= C.PRICE_MIN && max <= C.PRICE_MAX && min <= max)) {
+    return {
+      ok: false,
+      error: `Min and max must be between ${formatPerMillion(C.PRICE_MIN)} and ${formatPerMillion(C.PRICE_MAX)}, and min not above max.`,
+    }
+  }
+  state.autoValue = null
+  state.autoNextAt = state.minute
+  if (enabled) {
+    state.autoValue = autoPriceFor(state, { ...settings, autoMin: min, autoMax: max })
+    state.autoNextAt = state.minute + C.AUTO_PRICE_EVERY_MINUTES
+  }
+  const range = `${formatPerMillion(min)}–${formatPerMillion(max)}`
+  logEvent(state, enabled ? `Auto-price on, ${range} per 1M coins` : "Auto-price off", "info", "", "settings")
+  return { ok: true }
+}
+
 // Moving to a bigger server is a purchase, so it needs cash above zero. Moving down is always allowed.
 // Either way the server restarts, which resets its uptime.
 export function changeServer(state, settings, vpsId) {
@@ -1241,7 +1325,18 @@ export function summarize(state, settings) {
     uptimeMinutes: minute - state.serverSince,
     price,
     competitor: state.competitor,
+    competitorName: state.competitorName,
     demandFactor: demandFactorFor(price, state.competitor),
+    sellers: state.sellers.map((seller) => ({
+      ...seller,
+      counted: seller.online && seller.instant && seller.reviews >= C.COMPETITOR_MIN_REVIEWS,
+    })),
+    orders: state.orders.slice(0, 60),
+    days: state.days.slice(),
+    priceChange: state.priceChange,
+    autoNextAt: settings.autoPrice ? state.autoNextAt : null,
+    freeOnAccounts: sum(accounts.map((account) => account.freeForMarket)),
+    largestFree: Math.max(0, ...accounts.map((account) => account.freeForMarket)),
     samples: state.samples.slice(),
     trading: {
       day: tradingPeriod(state, TRADING_PERIODS.day),

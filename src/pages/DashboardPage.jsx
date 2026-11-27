@@ -1,5 +1,6 @@
 import AccountsTab from "@/components/panel/AccountsTab"
 import LiveTab from "@/components/panel/LiveTab"
+import MarketplaceTab from "@/components/panel/MarketplaceTab"
 import { PanelCard } from "@/components/panel/PanelCard"
 import PanelShell from "@/components/panel/PanelShell"
 import ProxiesTab from "@/components/panel/ProxiesTab"
@@ -9,7 +10,7 @@ import { usePanel } from "@/hooks/usePanel"
 
 // Page after log in: a copy of the real accounts panel, driven by the business simulation.
 export default function DashboardPage() {
-  const { view, actions, tab, openDialog } = usePanel()
+  const { view, settings, actions, tab, openDialog } = usePanel()
 
   let content
   if (tab === "accounts") {
@@ -28,6 +29,8 @@ export default function DashboardPage() {
     content = <TradingTab view={view} actions={actions} onRent={() => openDialog("rent")} />
   } else if (tab === "live") {
     content = <LiveTab view={view} onRent={() => openDialog("rent")} />
+  } else if (tab === "marketplace") {
+    content = <MarketplaceTab view={view} settings={settings} actions={actions} />
   } else if (tab === "proxies") {
     content = <ProxiesTab view={view} actions={actions} onBuy={() => openDialog("proxy")} />
   } else {

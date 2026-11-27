@@ -6,10 +6,11 @@ import {
   buyProxy,
   cancelOrders,
   changeServer,
+  checkAutoPrice,
+  checkLotPrice,
   createSimulation,
   defaultSettings,
   extendRent,
-  logEvent,
   removeProxy,
   rentAccount,
   restartAccount,
@@ -29,9 +30,11 @@ import {
 const SEED = 20261123
 const DEFAULT_SPEED = 100
 const UI_UPDATE_MS = 100
-// Upper limit on simulated minutes per animation frame, so a slow device never freezes.
-const MAX_STEPS_PER_FRAME = 3000
-const MAX_FRAME_MS = 250
+const GAME_MS_PER_MINUTE = 60000
+// Time spent stepping the simulation per animation frame. Game time that does not fit is kept as a
+// backlog for the next frames, never thrown away, so the clock stays exact even on a slow device.
+const STEP_BUDGET_MS = 12
+const RATE_CHECK_MS = 1000
 
 // A new game starts empty, with no events in any log.
 function startSimulation(settings) {
@@ -39,6 +42,7 @@ function startSimulation(settings) {
 }
 
 // Runs the business simulator in the browser and gives the panel a fresh summary ten times a second.
+// The clock is exact: at speed N, every real millisecond adds N game milliseconds.
 export function useSimulation() {
   const [initial] = useState(() => {
     const settings = defaultSettings()
@@ -47,6 +51,8 @@ export function useSimulation() {
   const simRef = useRef(initial.sim)
   const settingsRef = useRef(initial.settings)
   const speedRef = useRef(DEFAULT_SPEED)
+  // Game milliseconds that have passed but are not yet simulated as whole minutes.
+  const pendingRef = useRef(0)
   const [settings, setSettingsState] = useState(initial.settings)
   const [speed, setSpeedState] = useState(DEFAULT_SPEED)
   const [view, setView] = useState(() => summarize(initial.sim, initial.settings))
@@ -54,25 +60,45 @@ export function useSimulation() {
   useEffect(() => {
     let frame = 0
     let last = performance.now()
-    let carry = 0
     let lastUi = 0
+    // Development check: game seconds per real second, measured once a second.
+    let rateSince = last
+    let rateGameMs = gameMs()
+
+    function gameMs() {
+      return simRef.current.minute * GAME_MS_PER_MINUTE + pendingRef.current
+    }
 
     const tick = (now) => {
-      const elapsed = Math.min(now - last, MAX_FRAME_MS)
+      const realMs = now - last
       last = now
       const currentSpeed = speedRef.current
       if (currentSpeed > 0) {
-        carry += (elapsed * currentSpeed) / 60000
-        const steps = Math.min(Math.floor(carry), MAX_STEPS_PER_FRAME)
-        carry = Math.min(carry - steps, 1)
-        if (steps > 0) {
-          const stepSettings = { ...settingsRef.current, verbose: currentSpeed <= VERBOSE_MAX_SPEED }
-          for (let i = 0; i < steps; i++) stepMinute(simRef.current, stepSettings)
-          if (now - lastUi >= UI_UPDATE_MS || currentSpeed <= 10) {
-            lastUi = now
-            setView(summarize(simRef.current, settingsRef.current))
-          }
+        pendingRef.current += realMs * currentSpeed
+        const stepSettings = { ...settingsRef.current, verbose: currentSpeed <= VERBOSE_MAX_SPEED }
+        const started = performance.now()
+        let steps = 0
+        while (pendingRef.current >= GAME_MS_PER_MINUTE) {
+          stepMinute(simRef.current, stepSettings)
+          pendingRef.current -= GAME_MS_PER_MINUTE
+          steps += 1
+          if (steps % 32 === 0 && performance.now() - started > STEP_BUDGET_MS) break
         }
+        if (steps > 0 && now - lastUi >= UI_UPDATE_MS) {
+          lastUi = now
+          setView(summarize(simRef.current, settingsRef.current))
+        }
+      }
+
+      if (now - rateSince >= RATE_CHECK_MS) {
+        const rate = (gameMs() - rateGameMs) / (now - rateSince)
+        const backlogSeconds = Math.max(0, pendingRef.current - GAME_MS_PER_MINUTE) / 1000
+        window.__simClock = { speed: currentSpeed, rate, backlogSeconds }
+        if (import.meta.env.DEV && currentSpeed > 0) {
+          console.debug(`[sim clock] ${rate.toFixed(1)} game s per real s at ${currentSpeed}×, backlog ${backlogSeconds.toFixed(0)} game s`)
+        }
+        rateSince = now
+        rateGameMs = gameMs()
       }
       frame = requestAnimationFrame(tick)
     }
@@ -93,13 +119,23 @@ export function useSimulation() {
     [refresh]
   )
 
-  const update = useCallback(
-    (patch) => {
-      const prev = settingsRef.current
-      if (patch.autoPrice !== undefined && patch.autoPrice !== prev.autoPrice) {
-        logEvent(simRef.current, patch.autoPrice ? "Auto-price on" : "Auto-price off", "info", "", "settings")
-      }
-      commit({ ...prev, ...patch })
+  const update = useCallback((patch) => commit({ ...settingsRef.current, ...patch }), [commit])
+
+  // Marketplace: a new lot price per unit (1 000 coins). Big changes need confirm: true.
+  const changePrice = useCallback(
+    (price, confirm) => {
+      const result = checkLotPrice(simRef.current, settingsRef.current, price, confirm)
+      if (result.ok) commit({ ...settingsRef.current, price })
+      return result
+    },
+    [commit]
+  )
+
+  const setAutoPrice = useCallback(
+    ({ enabled, min, max }) => {
+      const result = checkAutoPrice(simRef.current, settingsRef.current, { enabled, min, max })
+      if (result.ok) commit({ ...settingsRef.current, autoPrice: enabled, autoMin: min, autoMax: max })
+      return result
     },
     [commit]
   )
@@ -130,6 +166,7 @@ export function useSimulation() {
 
   const reset = useCallback(() => {
     const next = defaultSettings()
+    pendingRef.current = 0
     simRef.current = startSimulation(next)
     settingsRef.current = next
     setSettingsState(next)
@@ -138,6 +175,8 @@ export function useSimulation() {
 
   const actions = {
     update,
+    changePrice,
+    setAutoPrice,
     setServer,
     setSpeed,
     reset,

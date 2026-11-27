@@ -179,6 +179,24 @@ export const COMPETITOR_PULL = 0.25
 export const COMPETITOR_NOISE = 0.0006
 export const AUTO_PRICE_UNDERCUT = 0.0002
 export const AUTO_PRICE_FLOOR = 0.008
+export const AUTO_PRICE_CEILING = 0.015
+// Auto-price looks at the competitors at most this often.
+export const AUTO_PRICE_EVERY_MINUTES = 30
+// A manual price change bigger than this share asks for confirmation.
+export const PRICE_CONFIRM_CHANGE = 0.3
+// Other sellers on the marketplace. Only sellers that are online, deliver at once and have at least
+// COMPETITOR_MIN_REVIEWS reviews count as the competitor. offset is how far their usual price sits from the base.
+export const SELLERS = [
+  { name: "Seller A", offset: 0, reviews: 840, instant: true },
+  { name: "Seller B", offset: 0.0004, reviews: 2300, instant: true },
+  { name: "Seller C", offset: -0.0006, reviews: 60, instant: true },
+  { name: "Seller D", offset: 0.0009, reviews: 410, instant: false },
+  { name: "Seller E", offset: -0.0002, reviews: 150, instant: true },
+]
+export const COMPETITOR_MIN_REVIEWS = 100
+export const SELLER_ONLINE_CHANCE = 0.8
+export const MAX_ORDERS_KEPT = 120
+export const DAYS_KEPT = 30
 // Coins buyers want per hour when my price equals the competitor's and 15k players are online.
 export const BASE_DEMAND_PER_HOUR = 60
 // How strongly buyers react to price: demand scales with (competitor / my price) ^ this.
