@@ -1,5 +1,6 @@
 // Every number the business simulator uses lives here, so the model can be tuned in one place.
-// All prices are made up for the demo. Coins are counted in millions ("M").
+// All prices are made up for the demo. The engine counts coins in units of 1 000 coins;
+// the panel always shows them as coins (see COINS_PER_UNIT).
 
 export const VPS_SIZES = [
   { id: "S", ramGb: 4, cores: 1, diskGb: 10, costPerMonth: 5 },
@@ -28,9 +29,8 @@ export const HANDLES = [
   "VelvetLynx", "RustyComet", "PaleHeron", "BrightCedar", "LunarMoth", "CobaltFox", "StormyKite",
   "EmberVole", "FrostyGull", "OliveBadger", "TidalCrane", "SolarMink", "WillowHawk",
 ]
-// Every bot can list this many lots on the auction at once.
-export const LOT_SLOTS = 18
-export const LOTS_MIN = 6
+// Every bot can list this many lots on the market at once.
+export const LOT_SLOTS = 50
 export const MANUAL_RESTART_MINUTES = 2
 
 // Disk use on the server grows with the number of accounts and a little every day from logs.
@@ -58,11 +58,45 @@ export const PROXY_COST_PER_MONTH = 1.5
 
 // Items the bots flip on the in-game auction. Tax is taken on both the purchase and the sale.
 export const AUCTION_TAX = 0.02
+// Neutral item names, so nothing points at a real game. Prices are in units of 1 000 coins.
+// defaultSlots and defaultBudget are a typical bot's settings for the item.
 export const ITEMS = [
-  { id: "head", name: "Mob Head", buy: 1.0, sell: 1.2, tradesPerHour: 15, speed: "Fast" },
-  { id: "sponge", name: "Sponge", buy: 1.5, sell: 2.0, tradesPerHour: 6, speed: "Medium" },
-  { id: "ingot", name: "Rare Ingot", buy: 16.1, sell: 17.1, tradesPerHour: 1.5, speed: "Slow" },
+  { id: "crystal", name: "Crystal", buy: 1.0, sell: 1.2, tradesPerHour: 15, speed: "Fast", defaultSlots: 16, defaultBudget: 70 },
+  { id: "gem", name: "Gem", buy: 1.5, sell: 2.0, tradesPerHour: 6, speed: "Medium", defaultSlots: 12, defaultBudget: 80 },
+  { id: "ore", name: "Ore", buy: 4.0, sell: 4.7, tradesPerHour: 3, speed: "Medium", defaultSlots: 10, defaultBudget: 170 },
+  { id: "relic", name: "Relic", buy: 16.1, sell: 17.1, tradesPerHour: 1.5, speed: "Slow", defaultSlots: 6, defaultBudget: 400 },
 ]
+
+export const COINS_PER_UNIT = 1000
+
+// Per-bot trading. A buy order is for this many items; budget is the coins a bot may tie up in one item.
+export const ORDER_UNITS = 4
+export const MAX_ITEM_SLOTS = 50
+export const MAX_ITEM_BUDGET = 2000
+// "Fixed" price mode sells a little above the market, but more slowly.
+export const FIXED_PRICE_MARKUP = 0.03
+export const FIXED_PRICE_RATE = 0.6
+// Coins a bot keeps for itself; anything above this is free to sell on the marketplace.
+export const FREE_THRESHOLD = 5
+export const MAX_BOT_EVENTS = 80
+export const ORDER_PAUSE_MINUTES = 60
+export const SCRIPT_RESTART_MINUTES = 1
+
+// Game memory per bot: a base between 1 300 and 1 650 MB, growing a little while the game runs.
+// It always stays under the 2 GB each bot is given on the server.
+export const MEMORY_BASE_MIN_MB = 1300
+export const MEMORY_BASE_RANGE_MB = 350
+export const MEMORY_GROWTH_MB_PER_HOUR = 12
+export const MEMORY_GROWTH_MAX_MB = 250
+
+// Proxies. Each one has a quality that changes the ban risk and how often it goes down.
+export const START_PROXIES = 8
+export const PROXY_COUNTRIES = ["DE", "NL", "FR", "PL", "SE", "FI", "CZ", "AT", "DK", "BE", "ES", "IT"]
+export const PROXY_QUALITIES = {
+  good: { label: "good", ban: 0.7, down: 0.5 },
+  average: { label: "average", ban: 1, down: 1 },
+  poor: { label: "poor", ban: 1.6, down: 2 },
+}
 
 export const STRATEGIES = [
   {

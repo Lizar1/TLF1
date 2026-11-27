@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom"
 import { cn } from "@/lib/utils"
 
 // Panel table: uppercase mono headers on a grey band, thin row lines, numbers right-aligned in mono.
@@ -35,7 +36,8 @@ export function Td({ align = "left", mono = false, className, ...props }) {
 }
 
 // Rounded square with two letters, then the account name in bold and a muted line under it.
-export function AccountCell({ name, subtitle }) {
+// With `to`, the name is a link.
+export function AccountCell({ name, subtitle, to }) {
   const initials = (subtitle || name).slice(0, 2).toUpperCase()
   return (
     <div className="flex items-center gap-3">
@@ -46,7 +48,13 @@ export function AccountCell({ name, subtitle }) {
         {initials}
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="font-bold whitespace-nowrap">{name}</span>
+        {to ? (
+          <Link to={to} className="font-bold whitespace-nowrap hover:text-p-accent hover:underline">
+            {name}
+          </Link>
+        ) : (
+          <span className="font-bold whitespace-nowrap">{name}</span>
+        )}
         <span className="text-[13px] whitespace-nowrap text-p-muted">{subtitle}</span>
       </span>
     </div>

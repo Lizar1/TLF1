@@ -1,4 +1,5 @@
 import { Card } from "@/components/ui/card"
+import { panelCoins } from "@/lib/simulator/format"
 import { cn } from "@/lib/utils"
 
 // White card with a thin border and soft shadow, as in the real panel.
@@ -29,6 +30,11 @@ export function StatBlock({ label, value, sub, size = "lg", valueClassName, clas
       {sub && <p className="text-[13px] leading-snug text-p-muted">{sub}</p>}
     </div>
   )
+}
+
+// Coins, with a negative number in red as in the real panel. Table cells leave out the word "coins".
+export function Coins({ value, unit = true }) {
+  return <span className={cn(value < -0.0005 && "text-p-bad")}>{panelCoins(value, { unit })}</span>
 }
 
 export function CardDivider() {

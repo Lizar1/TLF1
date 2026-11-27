@@ -1,23 +1,24 @@
 // Business simulator engine. Plain JavaScript with no React, so it can also run in Node for tests.
 // The simulation advances in steps of one in-game minute. `stepMinute` changes the state in place
-// (this keeps 10000x speed cheap); `summarize` turns the state into fresh objects for the UI.
+// (this keeps high speeds cheap); `summarize` turns the state into fresh objects for the UI.
 //
-// Money: the player has a cash balance in euros. Renting accounts costs cash up front, the server and
-// proxies are paid per minute of use, and the bank account sells coins on the marketplace for cash.
-// Nothing can be bought while cash is too low.
+// Units: coins are counted in units of 1 000 coins (the panel shows them as coins). Money is in euros.
+// The player has a cash balance. Renting accounts costs cash up front, the server and proxies are paid
+// per minute of use, and the bank account sells coins on the marketplace for cash.
+//
+// Every bot has its own character (efficiency, strategy, game memory, items and their settings, proxy),
+// so no two bots behave the same.
 
 import * as C from "./constants.js"
+import { panelCoins } from "./format.js"
 
 const MINUTES_PER_DAY = 1440
 
 export function defaultSettings() {
   return {
     vps: C.START_VPS,
-    proxies: Array(C.MAX_ACCOUNTS).fill(true),
-    strategy: "balanced",
     price: C.DEFAULT_PRICE,
     autoPrice: false,
-    items: Object.fromEntries(C.ITEMS.map((item) => [item.id, true])),
     verbose: true,
   }
 }
@@ -44,39 +45,126 @@ function emptyHour() {
   return { ...emptyDay(), onlineSum: 0, cpuSum: 0, ramSum: 0, minutes: 0 }
 }
 
+const mod = (value, base) => ((value % base) + base) % base
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+const round = (value, step) => Math.round(value / step) * step
+const perItem = (make) => Object.fromEntries(C.ITEMS.map((item) => [item.id, make(item)]))
+const formatCash = (euros) => `€${euros.toFixed(2)}`
+
 export function botName(slot) {
   return `bot_${String(slot + 1).padStart(2, "0")}`
 }
 
-function newAccount(slot, minute, rentUntil) {
+// mulberry32: a small seeded random generator, so a reset with the same seed replays the same run.
+function random(state) {
+  state.seed = (state.seed + 0x6d2b79f5) | 0
+  let t = state.seed
+  t = Math.imul(t ^ (t >>> 15), t | 1)
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
+// Roughly bell-shaped noise between -1 and 1.
+function noise(state) {
+  return (random(state) + random(state) + random(state) - 1.5) / 1.5
+}
+
+// A whole number of events from an expected rate, for example 2.3 gives 2 or sometimes 3.
+function draw(state, expected) {
+  return Math.floor(expected) + (random(state) < expected % 1 ? 1 : 0)
+}
+
+function pickStrategy(state) {
+  const r = random(state)
+  return r < 0.25 ? "safe" : r < 0.85 ? "balanced" : "aggressive"
+}
+
+// Which items a new bot trades and how. 2 to 4 items, with slots and budget around the usual values.
+function newBotItems(state) {
+  const order = [...C.ITEMS].sort(() => random(state) - 0.5)
+  const enabled = new Set(order.slice(0, 2 + Math.floor(random(state) * 3)).map((item) => item.id))
+  return perItem((item) => {
+    const on = enabled.has(item.id)
+    const slots = clamp(Math.round(item.defaultSlots * (0.75 + 0.5 * random(state))), 1, C.MAX_ITEM_SLOTS)
+    return {
+      enabled: on,
+      sellOnly: on && random(state) < 0.12,
+      budget: Math.round(item.defaultBudget * (0.7 + 0.6 * random(state))),
+      slots,
+      priceMode: random(state) < 0.15 ? "fixed" : "market",
+      stock: on ? slots + Math.floor(random(state) * slots) : 0,
+      orders: 0,
+    }
+  })
+}
+
+function newAccount(state, slot, minute, rentUntil) {
   return {
     slot,
     name: botName(slot),
     handle: C.HANDLES[slot % C.HANDLES.length],
+    label: "",
     status: "trading",
     note: "",
     coins: 0,
     earnedToday: 0,
     earnedYesterday: 0,
+    earnedDays: [],
     rentUntil,
     bannedUntil: -1,
     errorUntil: -1,
     restartUntil: -1,
     proxyDownUntil: -1,
+    noOrdersUntil: -1,
     disabled: false,
+    paused: false,
+    sleeping: false,
     holdsRam: false,
-    lots: 0,
     lastActive: minute,
+    skill: 0.75 + 0.5 * random(state),
+    strategy: pickStrategy(state),
+    memBaseMb: C.MEMORY_BASE_MIN_MB + Math.round(C.MEMORY_BASE_RANGE_MB * random(state)),
+    gameSince: minute,
+    scriptSince: minute,
+    proxyId: null,
+    items: newBotItems(state),
+    soldNow: perItem(() => 0),
+    revNow: perItem(() => 0),
+    soldHours: perItem(() => []),
+    revHours: perItem(() => []),
+    revenueHours: [],
+    revenueNow: 0,
+    events: [],
   }
 }
 
-const mod = (value, base) => ((value % base) + base) % base
+function newProxy(state, index) {
+  const r = random(state)
+  return {
+    id: `px-${String(index + 1).padStart(2, "0")}`,
+    country: C.PROXY_COUNTRIES[index % C.PROXY_COUNTRIES.length],
+    quality: r < 0.4 ? "good" : r < 0.85 ? "average" : "poor",
+    slot: null,
+  }
+}
+
+function proxyOf(state, account) {
+  return account.proxyId ? state.proxies.find((proxy) => proxy.id === account.proxyId) ?? null : null
+}
+
+function linkProxy(state, account, proxy) {
+  const old = proxyOf(state, account)
+  if (old) old.slot = null
+  account.proxyId = proxy ? proxy.id : null
+  if (proxy) proxy.slot = account.slot
+}
 
 export function createSimulation(seed = 20261123, settings = defaultSettings()) {
   const state = {
     seed: seed | 0,
     minute: C.START_MINUTE,
     accounts: [],
+    proxies: [],
     cash: C.START_CASH,
     bank: 0,
     competitor: C.COMPETITOR_BASE,
@@ -98,10 +186,11 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     nextEventId: 1,
     goalReached: false,
   }
+  for (let i = 0; i < C.START_PROXIES; i++) state.proxies.push(newProxy(state, i))
   for (let slot = 0; slot < C.START_ACCOUNTS; slot++) {
     const rentDays = C.START_RENT_DAYS[slot % C.START_RENT_DAYS.length]
-    const account = newAccount(slot, state.minute, state.minute + rentDays * MINUTES_PER_DAY)
-    account.lots = C.LOTS_MIN + Math.floor(random(state) * (C.LOT_SLOTS - C.LOTS_MIN + 1))
+    const account = newAccount(state, slot, state.minute, state.minute + rentDays * MINUTES_PER_DAY)
+    linkProxy(state, account, state.proxies[slot])
     state.accounts.push(account)
   }
   state.online = computeOnline(state, state.minute)
@@ -126,23 +215,6 @@ function prefillSamples(state, settings) {
     })
   }
 }
-
-// mulberry32: a small seeded random generator, so a reset with the same seed replays the same run.
-function random(state) {
-  state.seed = (state.seed + 0x6d2b79f5) | 0
-  let t = state.seed
-  t = Math.imul(t ^ (t >>> 15), t | 1)
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
-
-// Roughly bell-shaped noise between -1 and 1.
-function noise(state) {
-  return (random(state) + random(state) + random(state) - 1.5) / 1.5
-}
-
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
-const round = (value, step) => Math.round(value / step) * step
 
 export function itemProfit(item) {
   return item.sell * (1 - C.AUCTION_TAX) - item.buy * (1 + C.AUCTION_TAX)
@@ -204,13 +276,34 @@ export function demandFactorFor(price, competitor) {
   return clamp((competitor / price) ** C.DEMAND_ELASTICITY, C.DEMAND_FACTOR_MIN, C.DEMAND_FACTOR_MAX)
 }
 
-export function logEvent(state, text, tone = "info", bot = "") {
-  state.events.unshift({ id: state.nextEventId++, minute: state.minute, text, tone, bot })
+// The shared event feed (Live tab). `kind` matches the bot event kinds below where there is one.
+export function logEvent(state, text, tone = "info", bot = "", kind = "") {
+  state.events.unshift({ id: state.nextEventId++, minute: state.minute, text, tone, bot, kind })
   if (state.events.length > C.MAX_EVENTS) state.events.length = C.MAX_EVENTS
 }
 
-const formatM = (coins) => `${coins.toFixed(coins >= 100 ? 0 : 1)}M`
-const formatCash = (euros) => `€${euros.toFixed(2)}`
+const KIND_TONE = {
+  sale: "sale",
+  order: "info",
+  filled: "info",
+  cancelled: "warn",
+  balance: "info",
+  transfer: "info",
+  restart: "info",
+  ban: "bad",
+  error: "warn",
+  rent: "info",
+  proxy: "warn",
+  command: "info",
+  settings: "info",
+}
+
+// A bot's own event list (account page). With toFeed it also goes to the shared feed.
+function botEvent(state, account, kind, text, toFeed = false) {
+  account.events.unshift({ id: state.nextEventId++, minute: state.minute, kind, text })
+  if (account.events.length > C.MAX_BOT_EVENTS) account.events.length = C.MAX_BOT_EVENTS
+  if (toFeed) logEvent(state, text, KIND_TONE[kind] ?? "info", account.name, kind)
+}
 
 // Every cost is taken from cash and counted in today's, this hour's and the all-time totals.
 function addCost(state, kind, amount) {
@@ -223,6 +316,11 @@ function addCost(state, kind, amount) {
 
 function addTo(kind, amount, ...buckets) {
   for (const bucket of buckets) bucket[kind] += amount
+}
+
+function pushCapped(list, value, max) {
+  list.push(value)
+  if (list.length > max) list.splice(0, list.length - max)
 }
 
 function closeHour(state) {
@@ -250,6 +348,20 @@ function closeHour(state) {
   if (state.history.length > C.MAX_HISTORY_HOURS) state.history.splice(0, state.history.length - C.MAX_HISTORY_HOURS)
   state.hour = emptyHour()
 
+  for (const account of state.accounts) {
+    pushCapped(account.revenueHours, account.revenueNow, 24)
+    account.revenueNow = 0
+    for (const item of C.ITEMS) {
+      pushCapped(account.soldHours[item.id], account.soldNow[item.id], 24)
+      pushCapped(account.revHours[item.id], account.revNow[item.id], 24)
+      account.soldNow[item.id] = 0
+      account.revNow[item.id] = 0
+    }
+    if (account.holdsRam && account.bannedUntil < state.minute) {
+      botEvent(state, account, "balance", `Balance ${panelCoins(account.coins)}`)
+    }
+  }
+
   // The competitor's price drifts, pulled back towards its usual level.
   const pull = C.COMPETITOR_PULL * (C.COMPETITOR_BASE - state.competitor)
   state.competitor = clamp(
@@ -269,6 +381,7 @@ function closeDay(state) {
   state.today = emptyDay()
   for (const account of state.accounts) {
     account.earnedYesterday = account.earnedToday
+    pushCapped(account.earnedDays, account.earnedToday, 6)
     account.earnedToday = 0
   }
   const day = dayOf(state.minute)
@@ -279,13 +392,18 @@ function closeDay(state) {
   }
 }
 
-// Apply the current settings without moving the clock: return accounts whose rent ended, replace banned
+export function memoryOf(account, minute) {
+  if (!account.holdsRam) return 0
+  const hours = Math.max(0, minute - account.gameSince) / 60
+  return account.memBaseMb + Math.min(C.MEMORY_GROWTH_MAX_MB, hours * C.MEMORY_GROWTH_MB_PER_HOUR)
+}
+
+// Apply the current state without moving the clock: return accounts whose rent ended, replace banned
 // accounts whose wait is over, hand out RAM in account order and update CPU and RAM load.
 // Called at the start of every minute, and directly after every player action.
 export function allocate(state, settings) {
   const minute = state.minute
   const vps = vpsById(settings.vps)
-  const strategy = strategyById(settings.strategy)
   const capacity = capacityOf(vps)
   state.capacity = capacity
 
@@ -293,16 +411,20 @@ export function allocate(state, settings) {
     const account = state.accounts[i]
     if (minute < account.rentUntil) continue
     if (account.bannedUntil <= minute) state.bank += account.coins
+    linkProxy(state, account, null)
     state.accounts.splice(i, 1)
-    logEvent(state, `Rent ended, account returned`, "warn", account.name)
+    logEvent(state, "Rent ended, account returned", "warn", account.name, "rent")
   }
 
   let holders = 0
+  let cpuWeight = 0
+  let memoryMb = 0
   for (const account of state.accounts) {
     if (account.bannedUntil >= 0 && minute >= account.bannedUntil) {
-      Object.assign(account, newAccount(account.slot, minute, account.rentUntil))
+      const keep = { proxyId: account.proxyId, events: account.events, label: account.label }
+      Object.assign(account, newAccount(state, account.slot, minute, account.rentUntil), keep)
       addCost(state, "costReplace", C.REPLACE_COST)
-      logEvent(state, `New account rented to replace the banned one (−${formatCash(C.REPLACE_COST)})`, "warn", account.name)
+      botEvent(state, account, "rent", `New account rented to replace the banned one (−${formatCash(C.REPLACE_COST)})`, true)
     }
     if (account.bannedUntil > minute) {
       account.status = "banned"
@@ -312,11 +434,23 @@ export function allocate(state, settings) {
       account.status = "off"
       account.note = "Disabled"
       account.holdsRam = false
+    } else if (account.sleeping) {
+      account.status = "sleeping"
+      account.note = "Logged out"
+      account.holdsRam = false
     } else if (holders < capacity) {
+      if (!account.holdsRam) account.gameSince = minute
       account.holdsRam = true
       holders += 1
-      if (account.status === "noram" || account.status === "off") account.status = "trading"
-      if (account.status === "trading") account.note = settings.proxies[account.slot] ? "" : "No proxy"
+      cpuWeight += strategyById(account.strategy).cpu
+      memoryMb += memoryOf(account, minute)
+      if (account.paused) {
+        account.status = "paused"
+        account.note = "Paused"
+      } else if (["noram", "off", "sleeping", "paused"].includes(account.status)) {
+        account.status = "trading"
+        account.note = ""
+      }
     } else {
       account.holdsRam = false
       account.status = "noram"
@@ -325,16 +459,82 @@ export function allocate(state, settings) {
   }
 
   const load = capacity > 0 ? holders / capacity : 0
-  state.cpu = clamp(3 + load * C.CPU_AT_FULL_CAPACITY * strategy.cpu + 2.5 * noise(state), 0, 100)
-  state.ramUsed = Math.min(vps.ramGb, C.SYSTEM_RAM_GB + holders * C.BOT_RAM_GB)
+  const averageCpu = holders > 0 ? cpuWeight / holders : 1
+  state.cpu = clamp(3 + load * C.CPU_AT_FULL_CAPACITY * averageCpu + 2.5 * noise(state), 0, 100)
+  state.ramUsed = Math.min(vps.ramGb, C.SYSTEM_RAM_GB + memoryMb / 1024)
+}
+
+// One minute of trading for one bot that is running and holds RAM.
+function tradeMinute(state, account, speed, verbose) {
+  const minute = state.minute
+  const strategy = strategyById(account.strategy)
+  const active = C.ITEMS.filter((item) => account.items[item.id].enabled)
+  const totalSlots = active.reduce((sum, item) => sum + account.items[item.id].slots, 0)
+  const slotScale = totalSlots > C.LOT_SLOTS ? C.LOT_SLOTS / totalSlots : 1
+  const buyingAllowed = minute >= account.noOrdersUntil
+
+  for (const item of active) {
+    const cfg = account.items[item.id]
+    const buying = buyingAllowed && !cfg.sellOnly
+    const fixed = cfg.priceMode === "fixed"
+    const capital = cfg.slots * item.buy * C.ORDER_UNITS
+    const budgetFactor = clamp(cfg.budget / capital, 0.15, 1)
+    const rate =
+      (item.tradesPerHour / 60) *
+      speed *
+      strategy.trades *
+      account.skill *
+      (cfg.slots / item.defaultSlots) ** 0.7 *
+      budgetFactor *
+      (fixed ? C.FIXED_PRICE_RATE : 1) *
+      slotScale
+
+    const trades = Math.min(draw(state, rate), cfg.stock)
+    if (trades > 0) {
+      const sellPrice = item.sell * (fixed ? 1 + C.FIXED_PRICE_MARKUP : 1)
+      const profitEach = sellPrice * (1 - C.AUCTION_TAX) - item.buy * (1 + C.AUCTION_TAX)
+      const coins = trades * profitEach * strategy.profit * (0.85 + 0.3 * random(state))
+      const gross = trades * sellPrice
+      cfg.stock -= trades
+      account.coins += coins
+      account.earnedToday += coins
+      account.lastActive = minute
+      account.soldNow[item.id] += trades
+      account.revNow[item.id] += gross
+      account.revenueNow += gross
+      addTo("coinsEarned", coins, state.today, state.hour, state.totals)
+      addTo("salesM", gross, state.today, state.hour, state.totals)
+      if (random(state) < 0.2) {
+        botEvent(state, account, "sale", `${trades} × ${item.name} · ${panelCoins(gross)}`, verbose && random(state) < 0.3)
+      }
+    }
+
+    // Buy orders keep the stock topped up to about twice the market slots.
+    if (buying) {
+      cfg.orders = Math.max(1, Math.round(cfg.slots / 2))
+      const room = cfg.slots * 2 - cfg.stock
+      if (room > 0) {
+        const fills = Math.min(draw(state, rate * 1.1), room)
+        if (fills > 0) {
+          cfg.stock += fills
+          if (random(state) < 0.08) {
+            botEvent(state, account, "filled", `Buy order filled · ${fills} × ${item.name} at ${panelCoins(item.buy)} each`)
+          }
+        }
+      }
+      if (random(state) < 0.004) {
+        botEvent(state, account, "order", `Buy order created · ${C.ORDER_UNITS} × ${item.name} at ${panelCoins(item.buy)}`)
+      }
+    } else {
+      cfg.orders = 0
+    }
+  }
 }
 
 export function stepMinute(state, settings) {
   const minute = state.minute
   const vps = vpsById(settings.vps)
-  const strategy = strategyById(settings.strategy)
   const verbose = settings.verbose
-  const items = C.ITEMS.filter((item) => settings.items[item.id])
 
   state.online = computeOnline(state, minute)
   const onlineFactor = state.online / C.ONLINE_REFERENCE
@@ -342,12 +542,14 @@ export function stepMinute(state, settings) {
   // 1. Accounts, RAM and CPU.
   allocate(state, settings)
   const overloaded = state.cpu > C.CPU_OVERLOAD
-  const speed = onlineFactor * strategy.trades * (overloaded ? C.OVERLOAD_SPEED : 1)
+  const speed = onlineFactor * (overloaded ? C.OVERLOAD_SPEED : 1)
 
-  // 2. Each bot with RAM trades, and may get banned, crash or lose its proxy.
+  // 2. Each running bot trades, and may get banned, crash or lose its proxy.
   for (const account of state.accounts) {
     if (!account.holdsRam) continue
-    const hasProxy = Boolean(settings.proxies[account.slot])
+    const proxy = proxyOf(state, account)
+    const quality = proxy ? C.PROXY_QUALITIES[proxy.quality] : null
+    const strategy = strategyById(account.strategy)
 
     if (account.restartUntil > minute) {
       account.status = "restarting"
@@ -356,7 +558,7 @@ export function stepMinute(state, settings) {
     }
     if (account.restartUntil >= 0) {
       account.restartUntil = -1
-      if (verbose) logEvent(state, "Restarted and trading again", "info", account.name)
+      botEvent(state, account, "restart", "Back online and trading", verbose)
     }
     if (account.errorUntil > minute) {
       account.status = "error"
@@ -365,58 +567,49 @@ export function stepMinute(state, settings) {
     }
     if (account.errorUntil >= 0) {
       account.errorUntil = -1
-      if (verbose) logEvent(state, "Restarted and trading again", "info", account.name)
+      botEvent(state, account, "restart", "Restarted after the crash", verbose)
     }
-    if (hasProxy && account.proxyDownUntil > minute) {
+    if (account.paused) {
+      account.status = "paused"
+      account.note = "Paused"
+      continue
+    }
+    if (proxy && account.proxyDownUntil > minute) {
       account.status = "idle"
       account.note = "Proxy down"
       continue
     }
     if (account.proxyDownUntil >= 0) {
       account.proxyDownUntil = -1
-      if (verbose) logEvent(state, "Proxy is back", "info", account.name)
+      botEvent(state, account, "proxy", "Proxy is back", verbose)
     }
-    if (items.length === 0) {
+    if (!C.ITEMS.some((item) => account.items[item.id].enabled)) {
       account.status = "idle"
-      account.note = "No items selected"
+      account.note = "No items to trade"
       continue
     }
 
     account.status = "trading"
-    account.note = hasProxy ? "" : "No proxy"
-    for (const item of items) {
-      const expected = (item.tradesPerHour / 60) * speed
-      const trades = Math.floor(expected) + (random(state) < expected % 1 ? 1 : 0)
-      if (trades === 0) continue
-      const coins = trades * itemProfit(item) * strategy.profit * (0.8 + 0.4 * random(state))
-      account.coins += coins
-      account.earnedToday += coins
-      account.lastActive = minute
-      addTo("coinsEarned", coins, state.today, state.hour, state.totals)
-      addTo("salesM", trades * item.sell, state.today, state.hour, state.totals)
-      if (verbose && random(state) < 0.06) {
-        logEvent(state, `${trades} × ${item.name} · ${formatM(trades * item.sell)}`, "sale", account.name)
-      }
-    }
-    // Lots on the auction come and go as items sell and get relisted.
-    if (random(state) < 0.3) {
-      account.lots = clamp(account.lots + (random(state) < 0.5 ? -1 : 1), C.LOTS_MIN, C.LOT_SLOTS)
-    }
+    account.note = proxy ? "" : "No proxy"
+    tradeMinute(state, account, speed, verbose)
 
     const banChance =
-      (C.BAN_CHANCE_PER_DAY / MINUTES_PER_DAY) * (hasProxy ? 1 : C.NO_PROXY_BAN_MULTIPLIER) * strategy.ban
+      (C.BAN_CHANCE_PER_DAY / MINUTES_PER_DAY) * (quality ? quality.ban : C.NO_PROXY_BAN_MULTIPLIER) * strategy.ban
     if (random(state) < banChance) {
       const lost = account.coins
       account.coins = 0
       account.earnedToday = 0
-      account.lots = 0
+      for (const item of C.ITEMS) {
+        account.items[item.id].stock = 0
+        account.items[item.id].orders = 0
+      }
       account.bannedUntil = minute + C.REPLACE_MINUTES
       account.status = "banned"
       account.note = "Waiting for a new account"
       addTo("bans", 1, state.today, state.totals)
       state.totals.lostCoins += lost
-      const reason = hasProxy ? "" : " (no proxy)"
-      logEvent(state, `Banned${reason}, lost ${formatM(lost)}`, "bad", account.name)
+      const reason = proxy ? "" : " (no proxy)"
+      botEvent(state, account, "ban", `Banned${reason}, lost ${panelCoins(lost)}`, true)
       continue
     }
 
@@ -426,34 +619,35 @@ export function stepMinute(state, settings) {
       account.status = "error"
       account.note = "Restarting after a crash"
       addTo("errors", 1, state.today, state.totals)
-      logEvent(state, `Crashed, restarting in ${C.ERROR_RESTART_MINUTES} min`, "warn", account.name)
+      botEvent(state, account, "error", `Game crashed, restarting in ${C.ERROR_RESTART_MINUTES} min`, true)
       continue
     }
 
-    if (hasProxy && random(state) < C.PROXY_DOWN_CHANCE_PER_HOUR / 60) {
+    if (quality && random(state) < (C.PROXY_DOWN_CHANCE_PER_HOUR / 60) * quality.down) {
       account.proxyDownUntil = minute + C.PROXY_DOWN_MINUTES
       account.status = "idle"
       account.note = "Proxy down"
-      logEvent(state, `Proxy down, bot paused for ${C.PROXY_DOWN_MINUTES} min`, "warn", account.name)
+      botEvent(state, account, "proxy", `Proxy down, bot paused for ${C.PROXY_DOWN_MINUTES} min`, true)
     }
   }
 
   // 3. Running costs, spread over every minute. Rent is paid up front when an account is rented.
-  const proxies = state.accounts.filter((account) => settings.proxies[account.slot]).length
   addCost(state, "costVps", vps.costPerMonth / 30 / MINUTES_PER_DAY)
-  addCost(state, "costProxy", (proxies * C.PROXY_COST_PER_MONTH) / 30 / MINUTES_PER_DAY)
+  addCost(state, "costProxy", (state.proxies.length * C.PROXY_COST_PER_MONTH) / 30 / MINUTES_PER_DAY)
 
-  // 4. Every few hours the bots send their coins to the bank account.
+  // 4. Every few hours the bots send their coins above the threshold to the bank account.
   if (minute % (C.TRANSFER_EVERY_HOURS * 60) === 0) {
     let sent = 0
     for (const account of state.accounts) {
       if (account.bannedUntil > minute || account.coins <= 0) continue
-      sent += account.coins
+      const amount = account.coins
+      sent += amount
       account.coins = 0
+      botEvent(state, account, "transfer", `Sent ${panelCoins(amount)} to the bank`)
     }
     if (sent > 0) {
       state.bank += sent
-      logEvent(state, `Bots sent ${formatM(sent)} to the bank`, "info")
+      logEvent(state, `Bots sent ${panelCoins(sent)} to the bank`, "info", "", "transfer")
     }
   }
 
@@ -471,10 +665,12 @@ export function stepMinute(state, settings) {
       addTo("revenue", euros, state.today, state.hour, state.totals)
       addTo("coinsSold", size, state.today, state.hour, state.totals)
       addTo("orders", 1, state.today, state.hour, state.totals)
-      if (verbose) logEvent(state, `Marketplace order: ${size}M for ${formatCash(euros)}`, "money")
+      if (verbose) logEvent(state, `Marketplace order: ${panelCoins(size)} for ${formatCash(euros)}`, "money", "", "market")
     } else {
       addTo("missedOrders", 1, state.today, state.hour, state.totals)
-      if (verbose) logEvent(state, `A buyer wanted ${size}M, but the bank had only ${formatM(state.bank)}`, "warn")
+      if (verbose) {
+        logEvent(state, `A buyer wanted ${panelCoins(size)}, but the bank had only ${panelCoins(state.bank)}`, "warn", "", "market")
+      }
     }
   }
 
@@ -500,6 +696,8 @@ export function stepMinute(state, settings) {
 
 // ---------- Player actions. Each returns { ok: true } or { ok: false, error } for the UI. ----------
 
+const GONE = { ok: false, error: "This account is no longer rented." }
+
 function findAccount(state, slot) {
   return state.accounts.find((account) => account.slot === slot)
 }
@@ -515,12 +713,14 @@ export function rentAccount(state, settings, days) {
   const used = new Set(state.accounts.map((account) => account.slot))
   let slot = 0
   while (used.has(slot)) slot += 1
-  const account = newAccount(slot, state.minute, state.minute + days * MINUTES_PER_DAY)
-  account.lots = C.LOTS_MIN
+  const account = newAccount(state, slot, state.minute, state.minute + days * MINUTES_PER_DAY)
+  const proxy = state.proxies.find((item) => item.slot === null)
+  if (proxy) linkProxy(state, account, proxy)
   state.accounts.push(account)
   state.accounts.sort((a, b) => a.slot - b.slot)
   addCost(state, "costRent", option.price)
-  logEvent(state, `Rented for ${days} days (−${formatCash(option.price)})`, "info", account.name)
+  const proxyText = proxy ? `, proxy ${proxy.id}` : ", no free proxy"
+  botEvent(state, account, "rent", `Rented for ${days} days (−${formatCash(option.price)})${proxyText}`, true)
   allocate(state, settings)
   return { ok: true, name: account.name }
 }
@@ -528,34 +728,136 @@ export function rentAccount(state, settings, days) {
 export function extendRent(state, settings, slot, days) {
   const option = rentOption(days)
   const account = findAccount(state, slot)
-  if (!option || !account) return { ok: false, error: "This account is no longer rented." }
+  if (!option || !account) return GONE
   if (state.cash < option.price) return { ok: false, error: "Not enough cash." }
   account.rentUntil += days * MINUTES_PER_DAY
   addCost(state, "costRent", option.price)
-  logEvent(state, `Rent extended by ${days} days (−${formatCash(option.price)})`, "info", account.name)
+  botEvent(state, account, "rent", `Rent extended by ${days} days (−${formatCash(option.price)})`, true)
   return { ok: true }
 }
 
 export function setAccountEnabled(state, settings, slot, enabled) {
   const account = findAccount(state, slot)
-  if (!account) return { ok: false, error: "This account is no longer rented." }
+  if (!account) return GONE
   account.disabled = !enabled
-  logEvent(state, enabled ? "Enabled" : "Disabled", enabled ? "info" : "warn", account.name)
+  botEvent(state, account, "command", enabled ? "Enabled" : "Disabled", true)
   allocate(state, settings)
   return { ok: true }
 }
 
+export function setPaused(state, settings, slot, paused) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  if (account.paused === paused) return { ok: true }
+  account.paused = paused
+  botEvent(state, account, "command", paused ? "Paused: no trading until resumed" : "Resumed", true)
+  allocate(state, settings)
+  return { ok: true }
+}
+
+// Sleep logs the bot out of the game, which also frees its memory on the server.
+export function setSleeping(state, settings, slot, sleeping) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  if (account.sleeping === sleeping) return { ok: true }
+  account.sleeping = sleeping
+  botEvent(state, account, "command", sleeping ? "Logged out (sleep)" : "Woke up and logged in", true)
+  allocate(state, settings)
+  return { ok: true }
+}
+
+// "Restart game": the game and the script start again, and game memory drops back to its base.
 export function restartAccount(state, settings, slot) {
   const account = findAccount(state, slot)
-  if (!account) return { ok: false, error: "This account is no longer rented." }
+  if (!account) return GONE
   if (account.bannedUntil > state.minute) return { ok: false, error: "A banned account cannot be restarted." }
-  account.restartUntil = state.minute + C.MANUAL_RESTART_MINUTES
+  const back = state.minute + C.MANUAL_RESTART_MINUTES
+  account.restartUntil = back
   account.errorUntil = -1
+  account.gameSince = back
+  account.scriptSince = back
   if (account.holdsRam) {
     account.status = "restarting"
     account.note = "Restarting"
   }
-  logEvent(state, "Restart requested", "info", account.name)
+  botEvent(state, account, "restart", "Game restart requested", true)
+  return { ok: true }
+}
+
+export function restartScript(state, settings, slot) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  if (account.bannedUntil > state.minute) return { ok: false, error: "A banned account cannot be restarted." }
+  account.restartUntil = state.minute + C.SCRIPT_RESTART_MINUTES
+  account.scriptSince = state.minute + C.SCRIPT_RESTART_MINUTES
+  if (account.holdsRam) {
+    account.status = "restarting"
+    account.note = "Restarting the script"
+  }
+  botEvent(state, account, "restart", "Script restarted", true)
+  return { ok: true }
+}
+
+// Collects the goods from open orders first, then cancels them. No new orders for an hour.
+export function cancelOrders(state, settings, slot) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  account.noOrdersUntil = state.minute + C.ORDER_PAUSE_MINUTES
+  for (const item of C.ITEMS) account.items[item.id].orders = 0
+  botEvent(state, account, "cancelled", "All buy orders cancelled, goods collected first. No new orders for 1 hour", true)
+  return { ok: true }
+}
+
+export function transferToBank(state, settings, slot, units) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  if (account.bannedUntil > state.minute) return { ok: false, error: "A banned account cannot send coins." }
+  if (!(units > 0)) return { ok: false, error: "Enter an amount above zero." }
+  if (units > account.coins + 1e-9) return { ok: false, error: `The balance is only ${panelCoins(account.coins)}.` }
+  account.coins -= units
+  state.bank += units
+  botEvent(state, account, "transfer", `Sent ${panelCoins(units)} to the bank`, true)
+  return { ok: true }
+}
+
+export function setLabel(state, settings, slot, label) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  account.label = String(label).slice(0, 40)
+  return { ok: true }
+}
+
+// Link a proxy to an account, or pass null to run without one.
+export function assignProxy(state, settings, slot, proxyId) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  const proxy = proxyId ? state.proxies.find((item) => item.id === proxyId) : null
+  if (proxyId && !proxy) return { ok: false, error: "This proxy no longer exists." }
+  if (proxy && proxy.slot !== null && proxy.slot !== slot) {
+    return { ok: false, error: `This proxy is used by ${botName(proxy.slot)}.` }
+  }
+  linkProxy(state, account, proxy)
+  botEvent(state, account, "proxy", proxy ? `Proxy changed to ${proxy.id} (${proxy.country})` : "Proxy removed", true)
+  allocate(state, settings)
+  return { ok: true }
+}
+
+// Save the trading settings of one bot. `items` holds { enabled, sellOnly, budget, slots, priceMode } per item.
+export function setBotItems(state, settings, slot, items) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  for (const item of C.ITEMS) {
+    const next = items[item.id]
+    if (!next) continue
+    const cfg = account.items[item.id]
+    cfg.enabled = Boolean(next.enabled)
+    cfg.sellOnly = Boolean(next.sellOnly)
+    cfg.budget = clamp(Math.round(Number(next.budget) || 0), 0, C.MAX_ITEM_BUDGET)
+    cfg.slots = clamp(Math.round(Number(next.slots) || 1), 1, C.MAX_ITEM_SLOTS)
+    cfg.priceMode = next.priceMode === "fixed" ? "fixed" : "market"
+    if (!cfg.enabled || cfg.sellOnly) cfg.orders = 0
+  }
+  botEvent(state, account, "settings", "Trading settings saved", true)
   return { ok: true }
 }
 
@@ -570,14 +872,16 @@ export function changeServer(state, settings, vpsId) {
   }
   state.serverSince = state.minute
   const verb = next.costPerMonth > current.costPerMonth ? "upgraded" : "moved"
-  logEvent(state, `Server ${verb} to plan ${next.id} (${next.ramGb} GB RAM, ${next.cores} cores)`, "info")
+  logEvent(state, `Server ${verb} to plan ${next.id} (${next.ramGb} GB RAM, ${next.cores} cores)`, "info", "", "server")
   return { ok: true }
 }
 
 // ---------- Summary for the UI ----------
 
+const sum = (list) => list.reduce((total, value) => total + value, 0)
+
 function sumHistory(rows, key) {
-  return rows.reduce((sum, row) => sum + row[key], 0)
+  return rows.reduce((total, row) => total + row[key], 0)
 }
 
 function downsample(rows, maxPoints) {
@@ -588,36 +892,88 @@ function downsample(rows, maxPoints) {
   return result
 }
 
-const AVERAGE_ITEM_COST = C.ITEMS.reduce((sum, item) => sum + item.buy, 0) / C.ITEMS.length
+function summarizeAccount(state, account) {
+  const minute = state.minute
+  const banned = account.bannedUntil > minute
+  const proxy = proxyOf(state, account)
+  let listedTotal = 0
+  let lotsValue = 0
+  let ordersValue = 0
+  let stockCost = 0
+  let stockUnits = 0
+  const items = C.ITEMS.map((item) => {
+    const cfg = account.items[item.id]
+    const onMarket = cfg.enabled ? Math.min(cfg.slots, cfg.stock) : 0
+    listedTotal += onMarket
+    lotsValue += onMarket * item.sell
+    ordersValue += cfg.orders * C.ORDER_UNITS * item.buy
+    stockCost += cfg.stock * item.buy
+    stockUnits += cfg.stock
+    return {
+      id: item.id,
+      name: item.name,
+      enabled: cfg.enabled,
+      sellOnly: cfg.sellOnly,
+      budget: cfg.budget,
+      slots: cfg.slots,
+      priceMode: cfg.priceMode,
+      sold24: sum(account.soldHours[item.id]) + account.soldNow[item.id],
+      revenue24: sum(account.revHours[item.id]) + account.revNow[item.id],
+      onMarket,
+      orders: cfg.orders,
+      inventory: cfg.stock - onMarket,
+    }
+  })
+  const coins = banned ? 0 : account.coins
+  const strategy = strategyById(account.strategy)
+
+  return {
+    name: account.name,
+    handle: account.handle,
+    label: account.label,
+    slot: account.slot,
+    status: account.status,
+    note: account.note,
+    coins,
+    ordersValue,
+    stockCost,
+    stockUnits,
+    totalBalance: coins + ordersValue + stockCost,
+    earnedToday: account.earnedToday,
+    earnedYesterday: account.earnedYesterday,
+    earnedWeek: account.earnedToday + sum(account.earnedDays),
+    lots: Math.min(C.LOT_SLOTS, listedTotal),
+    lotsValue,
+    items,
+    revenue24: sum(account.revenueHours) + account.revenueNow,
+    revenueHours: [...account.revenueHours, account.revenueNow],
+    freeForMarket: Math.max(0, coins - C.FREE_THRESHOLD),
+    memoryMb: memoryOf(account, minute),
+    rentUntil: account.rentUntil,
+    rentDaysLeft: Math.max(0, (account.rentUntil - minute) / MINUTES_PER_DAY),
+    disabled: account.disabled,
+    paused: account.paused,
+    sleeping: account.sleeping,
+    ordersPausedUntil: account.noOrdersUntil > minute ? account.noOrdersUntil : null,
+    holdsRam: account.holdsRam,
+    idleMinutes: minute - account.lastActive,
+    scriptSince: account.scriptSince,
+    skill: account.skill,
+    strategy: strategy.id,
+    strategyLabel: strategy.label,
+    proxy: proxy ? { id: proxy.id, country: proxy.country, quality: proxy.quality } : null,
+    events: account.events.slice(0, 50),
+  }
+}
 
 // Everything the dashboard shows, as fresh objects so React sees the change.
 export function summarize(state, settings) {
   const vps = vpsById(settings.vps)
   const capacity = capacityOf(vps)
   const minute = state.minute
-  const accounts = state.accounts.map((account) => {
-    const banned = account.bannedUntil > minute
-    const stock = banned ? 0 : account.lots * AVERAGE_ITEM_COST
-    return {
-      name: account.name,
-      handle: account.handle,
-      slot: account.slot,
-      status: account.status,
-      note: account.note,
-      coins: banned ? 0 : account.coins,
-      totalBalance: (banned ? 0 : account.coins) + stock,
-      earnedToday: account.earnedToday,
-      earnedYesterday: account.earnedYesterday,
-      lots: banned ? 0 : account.lots,
-      rentDaysLeft: Math.max(0, (account.rentUntil - minute) / MINUTES_PER_DAY),
-      disabled: account.disabled,
-      holdsRam: account.holdsRam,
-      idleMinutes: minute - account.lastActive,
-      proxy: Boolean(settings.proxies[account.slot]),
-    }
-  })
-  const coinsOnBots = accounts.reduce((sum, account) => sum + account.coins, 0)
-  const stockOnBots = accounts.reduce((sum, account) => sum + account.totalBalance - account.coins, 0)
+  const accounts = state.accounts.map((account) => summarizeAccount(state, account))
+  const coinsOnBots = sum(accounts.map((account) => account.coins))
+  const assetsOnBots = sum(accounts.map((account) => account.totalBalance - account.coins))
   const last24 = state.history.slice(-24)
   const rolling = {
     hours: last24.length,
@@ -635,7 +991,6 @@ export function summarize(state, settings) {
   const totalProfit = state.totals.revenue - state.totals.costs
   // Worked out here too, so a price change shows at once even while the clock is paused.
   const price = marketPrice(state, settings)
-  const ramSlotsUsed = accounts.filter((account) => account.holdsRam).length
   const days = (minute - C.START_MINUTE) / MINUTES_PER_DAY
 
   return {
@@ -647,8 +1002,9 @@ export function summarize(state, settings) {
     cash: state.cash,
     vps,
     capacity,
-    ramSlotsUsed,
+    ramSlotsUsed: accounts.filter((account) => account.holdsRam).length,
     accounts,
+    proxies: state.proxies.map((proxy) => ({ ...proxy, bot: proxy.slot === null ? null : botName(proxy.slot) })),
     activeBots: accounts.filter((account) => account.status === "trading").length,
     enabledBots: accounts.filter((account) => !account.disabled).length,
     errorBots: accounts.filter((account) => account.status === "error" || account.status === "banned").length,
@@ -657,7 +1013,7 @@ export function summarize(state, settings) {
     rentExpiringSoon: accounts.filter((account) => account.rentDaysLeft <= C.RENT_WARNING_DAYS).length,
     bank: state.bank,
     coinsOnBots,
-    totalCoins: state.bank + coinsOnBots + stockOnBots,
+    totalCoins: state.bank + coinsOnBots + assetsOnBots,
     today: { ...state.today, profit: state.today.revenue - state.today.costs },
     yesterday: state.yesterday ? { ...state.yesterday, profit: state.yesterday.revenue - state.yesterday.costs } : null,
     totals: { ...state.totals },

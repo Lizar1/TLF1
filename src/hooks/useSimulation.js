@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { VERBOSE_MAX_SPEED } from "@/lib/simulator/constants"
 import {
   allocate,
-  botName,
+  assignProxy,
+  cancelOrders,
   changeServer,
   createSimulation,
   defaultSettings,
@@ -10,10 +11,15 @@ import {
   logEvent,
   rentAccount,
   restartAccount,
+  restartScript,
   setAccountEnabled,
+  setBotItems,
+  setLabel,
+  setPaused,
+  setSleeping,
   stepMinute,
-  strategyById,
   summarize,
+  transferToBank,
 } from "@/lib/simulator/engine"
 
 // The same seed on every reset, so runs can be compared fairly.
@@ -30,7 +36,7 @@ function startSimulation(settings) {
   return sim
 }
 
-// Runs the business simulator in the browser and gives the dashboard a fresh summary ten times a second.
+// Runs the business simulator in the browser and gives the panel a fresh summary ten times a second.
 export function useSimulation() {
   const [initial] = useState(() => {
     const settings = defaultSettings()
@@ -88,32 +94,10 @@ export function useSimulation() {
   const update = useCallback(
     (patch) => {
       const prev = settingsRef.current
-      if (patch.strategy && patch.strategy !== prev.strategy) {
-        logEvent(simRef.current, `Bots now use the ${strategyById(patch.strategy).label} strategy`, "info")
-      }
       if (patch.autoPrice !== undefined && patch.autoPrice !== prev.autoPrice) {
         logEvent(simRef.current, patch.autoPrice ? "Auto-price on" : "Auto-price off", "info")
       }
       commit({ ...prev, ...patch })
-    },
-    [commit]
-  )
-
-  const setItem = useCallback(
-    (itemId, enabled) => {
-      const prev = settingsRef.current
-      commit({ ...prev, items: { ...prev.items, [itemId]: enabled } })
-    },
-    [commit]
-  )
-
-  const setProxy = useCallback(
-    (slot, enabled) => {
-      const prev = settingsRef.current
-      const proxies = [...prev.proxies]
-      proxies[slot] = enabled
-      logEvent(simRef.current, `Proxy ${enabled ? "on" : "off"}`, enabled ? "info" : "warn", botName(slot))
-      commit({ ...prev, proxies })
     },
     [commit]
   )
@@ -127,11 +111,6 @@ export function useSimulation() {
     },
     [refresh]
   )
-
-  const rent = useCallback((days) => act(rentAccount, days), [act])
-  const extend = useCallback((slot, days) => act(extendRent, slot, days), [act])
-  const setEnabled = useCallback((slot, enabled) => act(setAccountEnabled, slot, enabled), [act])
-  const restart = useCallback((slot) => act(restartAccount, slot), [act])
 
   const setServer = useCallback(
     (vpsId) => {
@@ -155,10 +134,24 @@ export function useSimulation() {
     setView(summarize(simRef.current, next))
   }, [])
 
-  return {
-    view,
-    settings,
-    speed,
-    actions: { update, setItem, setProxy, rent, extend, setEnabled, restart, setServer, setSpeed, reset },
+  const actions = {
+    update,
+    setServer,
+    setSpeed,
+    reset,
+    rent: (days) => act(rentAccount, days),
+    extend: (slot, days) => act(extendRent, slot, days),
+    setEnabled: (slot, enabled) => act(setAccountEnabled, slot, enabled),
+    restart: (slot) => act(restartAccount, slot),
+    restartScript: (slot) => act(restartScript, slot),
+    setPaused: (slot, paused) => act(setPaused, slot, paused),
+    setSleeping: (slot, sleeping) => act(setSleeping, slot, sleeping),
+    cancelOrders: (slot) => act(cancelOrders, slot),
+    transfer: (slot, units) => act(transferToBank, slot, units),
+    setLabel: (slot, label) => act(setLabel, slot, label),
+    assignProxy: (slot, proxyId) => act(assignProxy, slot, proxyId),
+    setBotItems: (slot, items) => act(setBotItems, slot, items),
   }
+
+  return { view, settings, speed, actions }
 }

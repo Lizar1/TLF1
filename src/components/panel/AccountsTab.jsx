@@ -1,17 +1,19 @@
 import { useState } from "react"
+import { useNavigate } from "react-router-dom"
 import { Plus, RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import BarChart from "@/components/panel/BarChart"
 import { AccountCell, Table, Td, Th } from "@/components/panel/DataTable"
 import LineChart from "@/components/panel/LineChart"
-import { CardDivider, PanelCard, StatBlock } from "@/components/panel/PanelCard"
+import { BOT_STATUS } from "@/components/panel/labels"
+import { CardDivider, Coins, PanelCard, StatBlock } from "@/components/panel/PanelCard"
 import ProgressBar from "@/components/panel/ProgressBar"
 import Segmented from "@/components/panel/Segmented"
 import StatusPill from "@/components/panel/StatusPill"
 import { LOT_SLOTS, RENT_WARNING_DAYS, SAMPLE_MINUTES } from "@/lib/simulator/constants"
 import { dayOf, timeOfDay } from "@/lib/simulator/engine"
-import { panelAgo, panelDuration, panelEur, panelGb, panelInt, panelM } from "@/lib/simulator/format"
+import { panelAgo, panelCoins, panelDuration, panelEur, panelGb, panelInt, panelRentLeft } from "@/lib/simulator/format"
 import { cn } from "@/lib/utils"
 
 const ONLINE_RANGES = [
@@ -21,33 +23,14 @@ const ONLINE_RANGES = [
   { value: 168, label: "Week" },
 ]
 
-const STATUS = {
-  trading: { tone: "good", label: "trading" },
-  restarting: { tone: "warn", label: "restarting" },
-  idle: { tone: "warn", label: "idle" },
-  noram: { tone: "warn", label: "no RAM" },
-  error: { tone: "bad", label: "error" },
-  banned: { tone: "bad", label: "banned" },
-  off: { tone: "muted", label: "disabled" },
-}
-
 const SAMPLES_PER_DAY = (24 * 60) / SAMPLE_MINUTES
-
-// A negative number in red, as in the real panel.
-function Money({ value }) {
-  return <span className={cn(value < -0.05 && "text-p-bad")}>{panelM(value)}</span>
-}
-
-function rentLeftLabel(days) {
-  return days >= 1 ? `${Math.floor(days)} d` : panelDuration(days * 1440)
-}
 
 function BalanceCard({ view }) {
   return (
     <PanelCard>
-      <StatBlock label="Balance of all accounts" value={panelM(view.coinsOnBots)} />
+      <StatBlock label="Balance of all accounts" value={panelCoins(view.coinsOnBots)} />
       <CardDivider />
-      <StatBlock size="md" label="Total (with the bank and lots at cost)" value={panelM(view.totalCoins)} />
+      <StatBlock size="md" label="Total (with the bank, orders and goods at cost)" value={panelCoins(view.totalCoins)} />
     </PanelCard>
   )
 }
@@ -55,16 +38,18 @@ function BalanceCard({ view }) {
 function SalesCard({ view }) {
   return (
     <PanelCard>
-      <StatBlock label="Sales 24 h" value={panelM(view.rolling.salesM)} />
+      <StatBlock label="Sales 24 h" value={panelCoins(view.rolling.salesM)} />
       <CardDivider />
-      <StatBlock size="md" label="Today" value={panelM(view.today.salesM)} />
+      <StatBlock size="md" label="Today" value={panelCoins(view.today.salesM)} />
       <CardDivider />
       <StatBlock
         size="md"
         label="Profit today / yesterday"
         value={
           <>
-            <Money value={view.today.coinsEarned} /> / {view.yesterday ? <Money value={view.yesterday.coinsEarned} /> : "—"}
+            <Coins value={view.today.coinsEarned} unit={false} /> /{" "}
+            {view.yesterday ? <Coins value={view.yesterday.coinsEarned} unit={false} /> : "—"}
+            <span className="font-panel text-[13px] font-normal text-p-muted"> coins</span>
           </>
         }
       />
@@ -73,7 +58,7 @@ function SalesCard({ view }) {
 }
 
 function MarketplaceCard({ view }) {
-  const day = (data) => `${panelM(data.coinsSold)}, ${data.orders} ${data.orders === 1 ? "order" : "orders"}`
+  const day = (data) => `${panelCoins(data.coinsSold)}, ${data.orders} ${data.orders === 1 ? "order" : "orders"}`
   return (
     <PanelCard>
       <StatBlock label="Marketplace today" value={panelEur(view.today.revenue)} sub={day(view.today)} />
@@ -112,7 +97,7 @@ function OnlineCard({ view }) {
 
   return (
     <PanelCard className="flex flex-col">
-      <StatBlock label="Game server online" value={panelInt(view.online)} />
+      <StatBlock label="Players online" value={panelInt(view.online)} />
       <LineChart
         series={[{ label: "Players online", values, color: "var(--p-c1)" }]}
         height={86}
@@ -154,7 +139,7 @@ function RentCard({ view }) {
           soon.length > 0
             ? soon
                 .slice(0, 4)
-                .map((account) => `${account.name} in ${rentLeftLabel(account.rentDaysLeft)}`)
+                .map((account) => `${account.name} in ${panelRentLeft(account.rentDaysLeft)}`)
                 .join(" · ")
             : null
         }
@@ -218,7 +203,7 @@ function LoadChartsCard({ view }) {
 }
 
 function StatusCell({ account, onUpgrade }) {
-  const status = STATUS[account.status] ?? STATUS.idle
+  const status = BOT_STATUS[account.status] ?? BOT_STATUS.idle
   let detail
   if (account.status === "noram") {
     detail = (
@@ -247,6 +232,7 @@ function StatusCell({ account, onUpgrade }) {
 }
 
 function AccountsTable({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRestart }) {
+  const navigate = useNavigate()
   const [filter, setFilter] = useState("")
   const query = filter.trim().toLowerCase()
   const rows = query
@@ -271,14 +257,14 @@ function AccountsTable({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRest
 
       <PanelCard className="overflow-hidden p-0">
         <div className="relative overflow-x-auto">
-          <Table className="min-w-[980px]">
+          <Table className="min-w-[1080px]">
             <thead>
               <tr>
                 <Th>Account</Th>
                 <Th>Status</Th>
-                <Th align="right">Balance</Th>
-                <Th align="right">Total balance</Th>
-                <Th align="right">Profit today / yesterday</Th>
+                <Th align="right">Balance (coins)</Th>
+                <Th align="right">Total balance (coins)</Th>
+                <Th align="right">Profit today / yesterday (coins)</Th>
                 <Th align="right">Lots</Th>
                 <Th align="right">Rent</Th>
                 <Th>
@@ -290,27 +276,34 @@ function AccountsTable({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRest
               {rows.map((account) => {
                 const banned = account.status === "banned"
                 return (
-                  <tr key={account.slot} className={cn(account.disabled && "text-p-muted")}>
+                  <tr
+                    key={account.slot}
+                    onClick={(event) => {
+                      // The whole row opens the account page, except clicks on its buttons and links.
+                      if (!event.target.closest("button, a")) navigate(`/app/accounts/${account.name}`)
+                    }}
+                    className={cn("cursor-pointer transition-colors hover:bg-p-surface-2/50", account.disabled && "text-p-muted")}
+                  >
                     <Td>
-                      <AccountCell name={account.name} subtitle={account.handle} />
+                      <AccountCell name={account.name} subtitle={account.handle} to={`/app/accounts/${account.name}`} />
                     </Td>
                     <Td>
                       <StatusCell account={account} onUpgrade={onUpgrade} />
                     </Td>
                     <Td align="right" mono>
-                      {panelM(account.coins)}
+                      {panelCoins(account.coins, { unit: false })}
                     </Td>
                     <Td align="right" mono>
-                      {panelM(account.totalBalance)}
+                      {panelCoins(account.totalBalance, { unit: false })}
                     </Td>
                     <Td align="right" mono>
-                      <Money value={account.earnedToday} /> / <Money value={account.earnedYesterday} />
+                      <Coins value={account.earnedToday} unit={false} /> / <Coins value={account.earnedYesterday} unit={false} />
                     </Td>
                     <Td align="right" mono>
                       {account.lots} / {LOT_SLOTS}
                     </Td>
                     <Td align="right" mono className={cn(account.rentDaysLeft <= RENT_WARNING_DAYS && "text-p-warn")}>
-                      {rentLeftLabel(account.rentDaysLeft)}
+                      {panelRentLeft(account.rentDaysLeft)}
                     </Td>
                     <Td>
                       <div className="flex justify-end gap-2">

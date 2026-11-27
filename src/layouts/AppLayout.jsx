@@ -1,7 +1,12 @@
 import { Outlet } from "react-router-dom"
+import PanelProvider from "@/components/panel/PanelProvider"
 
-// Pages after log in bring their own top bar (the accounts panel has its own), so this layout only
-// renders the page.
+// Every page after log in shares one running simulation, so it keeps going when you switch pages.
+// The pages bring their own top bar.
 export default function AppLayout() {
-  return <Outlet />
+  return (
+    <PanelProvider>
+      <Outlet />
+    </PanelProvider>
+  )
 }

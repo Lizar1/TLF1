@@ -65,6 +65,17 @@ export function panelInt(value) {
   return signed(value, grouped(Math.round(value), 0))
 }
 
+// Engine units (1 000 coins each) as coins: "13 400 coins". Numbers of a million or more are shortened
+// to "2.1M coins" on cards. With { unit: false } (table cells) the full number is shown without the word.
+export function panelCoins(units, { unit = true } = {}) {
+  if (missing(units)) return "—"
+  const coins = Math.round(units * 1000)
+  const abs = Math.abs(coins)
+  const text = unit && abs >= 1e6 ? `${(abs / 1e6).toFixed(abs >= 1e8 ? 0 : 1)}M` : grouped(abs, 0)
+  const sign = coins < 0 ? MINUS : ""
+  return `${sign}${text}${unit ? " coins" : ""}`
+}
+
 export function panelGb(value) {
   return `${grouped(value, 1)}${NBSP}GB`
 }
@@ -85,4 +96,9 @@ export function panelAgo(seconds) {
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`
   return `${Math.floor(seconds / 86400)} d ago`
+}
+
+// Rent left: "12 d", or hours and minutes on the last day.
+export function panelRentLeft(days) {
+  return days >= 1 ? `${Math.floor(days)} d` : panelDuration(days * 1440)
 }
