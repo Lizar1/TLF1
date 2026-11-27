@@ -75,7 +75,8 @@ export const ITEM_PRICE_DRIFT_MAX = 0.12
 export const ITEM_MIN_SPREAD = 1.06
 // Trading history kept for the Trading tab: 30 days of hourly snapshots and price samples.
 export const TRADING_HOURS = 30 * 24
-export const PRICE_SAMPLES = 30 * 144
+// A week of 10-minute price samples: the longest range the price charts show.
+export const PRICE_SAMPLES = 7 * 144
 
 // Per-bot trading. A buy order is for this many items; budget is the coins a bot may tie up in one item.
 export const ORDER_UNITS = 4

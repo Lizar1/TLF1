@@ -28,6 +28,8 @@ import {
   transferToBank,
 } from "@/lib/simulator/engine"
 import { panelCoins, panelEur } from "@/lib/simulator/format"
+import { deleteGame, loadGame, saveGame, serialize, writeLocal } from "@/lib/simulator/persistence"
+import { getUsername } from "@/lib/auth"
 
 // The same seed on every reset, so runs can be compared fairly.
 const SEED = 20261123
@@ -38,6 +40,8 @@ const GAME_MS_PER_MINUTE = 60000
 // backlog for the next frames, never thrown away, so the clock stays exact even on a slow device.
 const STEP_BUDGET_MS = 12
 const RATE_CHECK_MS = 1000
+// The game is saved to the backend this often (real time) while anything changes.
+const SAVE_EVERY_MS = 5000
 
 // Lot prices are kept per 1 000 coins; the command log shows them per 1M coins like the Marketplace tab.
 const perMillion = (price) => panelEur(price * 1000)
@@ -55,7 +59,14 @@ function startSimulation(settings) {
 
 // Runs the business simulator in the browser and gives the panel a fresh summary ten times a second.
 // The clock is exact: at speed N, every real millisecond adds N game milliseconds.
+// For a logged-in user the game is loaded from the backend first and saved back every few seconds.
 export function useSimulation() {
+  const [username] = useState(() => getUsername())
+  // Until the saved game is loaded the clock stands still, so a fresh game never overwrites it.
+  const [ready, setReady] = useState(!username)
+  const readyRef = useRef(!username)
+  // Bumped by every player action, so a paused game is still saved after a change.
+  const changesRef = useRef(0)
   const [initial] = useState(() => {
     const settings = defaultSettings()
     return { settings, sim: startSimulation(settings) }
@@ -84,7 +95,7 @@ export function useSimulation() {
     const tick = (now) => {
       const realMs = now - last
       last = now
-      const currentSpeed = speedRef.current
+      const currentSpeed = readyRef.current ? speedRef.current : 0
       if (currentSpeed > 0) {
         pendingRef.current += realMs * currentSpeed
         const stepSettings = { ...settingsRef.current, verbose: currentSpeed <= VERBOSE_MAX_SPEED }
@@ -119,7 +130,107 @@ export function useSimulation() {
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  const refresh = useCallback(() => setView(summarize(simRef.current, settingsRef.current)), [])
+  // ---------- Saving ----------
+
+  const snapshot = useCallback(
+    () =>
+      serialize({
+        sim: simRef.current,
+        settings: settingsRef.current,
+        speed: speedRef.current,
+        pendingMs: pendingRef.current,
+      }),
+    []
+  )
+
+  const lastSavedRef = useRef({ minute: -1, changes: -1 })
+  const saveNow = useCallback(
+    async ({ keepalive = false } = {}) => {
+      if (!username || !readyRef.current) return false
+      lastSavedRef.current = { minute: simRef.current.minute, changes: changesRef.current }
+      return saveGame(username, snapshot(), { keepalive })
+    },
+    [snapshot, username]
+  )
+
+  // Load the saved game once, then keep saving while anything changes.
+  useEffect(() => {
+    if (!username) return undefined
+    let cancelled = false
+    loadGame(username).then((saved) => {
+      if (cancelled) return
+      if (saved) {
+        const nextSettings = { ...defaultSettings(), ...saved.settings }
+        simRef.current = saved.sim
+        settingsRef.current = nextSettings
+        pendingRef.current = Math.min(saved.pendingMs ?? 0, GAME_MS_PER_MINUTE)
+        speedRef.current = saved.speed ?? DEFAULT_SPEED
+        allocate(simRef.current, nextSettings)
+        setSettingsState(nextSettings)
+        setSpeedState(speedRef.current)
+        setView(summarize(simRef.current, nextSettings))
+      }
+      readyRef.current = true
+      setReady(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [username])
+
+  useEffect(() => {
+    if (!username) return undefined
+    const timer = setInterval(() => {
+      const last = lastSavedRef.current
+      if (simRef.current.minute !== last.minute || changesRef.current !== last.changes) saveNow()
+    }, SAVE_EVERY_MS)
+    const onHide = () => {
+      if (document.visibilityState === "hidden") saveNow({ keepalive: true })
+    }
+    // When the page closes, a request may not arrive, so the copy in this browser is written right away.
+    const onUnload = () => {
+      if (!readyRef.current) return
+      writeLocal(username, snapshot())
+      saveNow({ keepalive: true })
+    }
+    document.addEventListener("visibilitychange", onHide)
+    window.addEventListener("pagehide", onUnload)
+    window.addEventListener("beforeunload", onUnload)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", onHide)
+      window.removeEventListener("pagehide", onUnload)
+      window.removeEventListener("beforeunload", onUnload)
+      // Leaving the panel (for example Log out) saves one last time.
+      onUnload()
+    }
+  }, [saveNow, snapshot, username])
+
+  // Development and test check: measures game seconds over a stretch of real time.
+  // At 1000× over 10 real seconds the clock must move 10 000 ± 200 game seconds.
+  const measureClock = useCallback((realSeconds = 10) => {
+    const gameMs = () => simRef.current.minute * GAME_MS_PER_MINUTE + pendingRef.current
+    const startGame = gameMs()
+    const startReal = performance.now()
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        const real = (performance.now() - startReal) / 1000
+        const game = (gameMs() - startGame) / 1000
+        const expected = real * speedRef.current
+        const tolerance = Math.max(200 * (real / 10), expected * 0.02)
+        resolve({ realSeconds: real, gameSeconds: game, expected, tolerance, pass: Math.abs(game - expected) <= tolerance })
+      }, realSeconds * 1000)
+    })
+  }, [])
+
+  useEffect(() => {
+    window.__simClockTest = measureClock
+  }, [measureClock])
+
+  const refresh = useCallback(() => {
+    changesRef.current += 1
+    setView(summarize(simRef.current, settingsRef.current))
+  }, [])
 
   const commit = useCallback(
     (next) => {
@@ -194,17 +305,23 @@ export function useSimulation() {
 
   const setSpeed = useCallback((next) => {
     speedRef.current = next
+    changesRef.current += 1
     setSpeedState(next)
   }, [])
 
-  const reset = useCallback(() => {
+  // Reset starts a new game and deletes the saved one, then saves the new game.
+  const reset = useCallback(async () => {
     const next = defaultSettings()
     pendingRef.current = 0
     simRef.current = startSimulation(next)
     settingsRef.current = next
     setSettingsState(next)
     setView(summarize(simRef.current, next))
-  }, [])
+    if (username) {
+      await deleteGame(username)
+      saveNow()
+    }
+  }, [saveNow, username])
 
   const actions = {
     update,
@@ -250,5 +367,5 @@ export function useSimulation() {
       act({ target: "all bots", command: "Items for all bots", detail: describeRule(itemId, rule) }, setItemForAll, itemId, rule),
   }
 
-  return { view, settings, speed, actions }
+  return { view, settings, speed, actions, ready, saveNow, measureClock }
 }

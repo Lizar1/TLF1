@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import BuyProxyDialog from "@/components/panel/BuyProxyDialog"
+import ClockCheck from "@/components/panel/ClockCheck"
+import { PanelCard } from "@/components/panel/PanelCard"
 import PanelTopBar from "@/components/panel/PanelTopBar"
 import RentDialog from "@/components/panel/RentDialog"
 import UpgradeDialog from "@/components/panel/UpgradeDialog"
@@ -9,7 +11,7 @@ import { clearUsername, getUsername } from "@/lib/auth"
 
 // Page frame of the accounts panel: top bar with tabs, the page content and the shared dialogs.
 export default function PanelShell({ title, children }) {
-  const { view, speed, actions, theme, setTheme, tab, setTab, dialog, openDialog, closeDialog } = usePanel()
+  const { view, speed, actions, ready, theme, setTheme, tab, setTab, dialog, openDialog, closeDialog } = usePanel()
   const [username] = useState(() => getUsername() || "Guest")
   const navigate = useNavigate()
   const location = useLocation()
@@ -48,7 +50,17 @@ export default function PanelShell({ title, children }) {
         onTab={selectTab}
       />
 
-      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-5">{children}</main>
+      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-5">
+        {ready ? (
+          children
+        ) : (
+          <PanelCard className="max-w-md" role="status">
+            <p className="font-semibold">Loading your saved game…</p>
+            <p className="mt-1 text-p-muted">The clock starts once it is loaded.</p>
+          </PanelCard>
+        )}
+      </main>
+      {new URLSearchParams(location.search).has("clockcheck") && <ClockCheck />}
 
       {(dialog?.type === "rent" || extendAccount) && (
         <RentDialog
