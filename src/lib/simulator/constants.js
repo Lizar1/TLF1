@@ -67,6 +67,16 @@ export const ITEMS = [
 
 export const COINS_PER_UNIT = 1000
 
+// Market prices of the items drift around the prices above: checked every SAMPLE_MINUTES, pulled back
+// towards the usual price, never more than PRICE_DRIFT_MAX away. A lot always sells above an order.
+export const ITEM_PRICE_PULL = 0.15
+export const ITEM_PRICE_NOISE = 0.012
+export const ITEM_PRICE_DRIFT_MAX = 0.12
+export const ITEM_MIN_SPREAD = 1.06
+// Trading history kept for the Trading tab: 30 days of hourly snapshots and price samples.
+export const TRADING_HOURS = 30 * 24
+export const PRICE_SAMPLES = 30 * 144
+
 // Per-bot trading. A buy order is for this many items; budget is the coins a bot may tie up in one item.
 export const ORDER_UNITS = 4
 export const MAX_ITEM_SLOTS = 50

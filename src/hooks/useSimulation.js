@@ -16,6 +16,7 @@ import {
   restartScript,
   setAccountEnabled,
   setBotItems,
+  setItemForAll,
   setLabel,
   setPaused,
   setSleeping,
@@ -154,6 +155,7 @@ export function useSimulation() {
     buyProxy: (quality) => act(buyProxy, quality),
     removeProxy: (proxyId) => act(removeProxy, proxyId),
     setBotItems: (slot, items) => act(setBotItems, slot, items),
+    setItemForAll: (itemId, rule) => act(setItemForAll, itemId, rule),
   }
 
   return { view, settings, speed, actions }

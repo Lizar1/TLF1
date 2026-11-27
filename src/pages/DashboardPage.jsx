@@ -2,6 +2,7 @@ import AccountsTab from "@/components/panel/AccountsTab"
 import { PanelCard } from "@/components/panel/PanelCard"
 import PanelShell from "@/components/panel/PanelShell"
 import ProxiesTab from "@/components/panel/ProxiesTab"
+import TradingTab from "@/components/panel/TradingTab"
 import { PANEL_TABS } from "@/components/panel/tabs"
 import { usePanel } from "@/hooks/usePanel"
 
@@ -22,6 +23,8 @@ export default function DashboardPage() {
         onBuyProxy={() => openDialog("proxy")}
       />
     )
+  } else if (tab === "trading") {
+    content = <TradingTab view={view} actions={actions} onRent={() => openDialog("rent")} />
   } else if (tab === "proxies") {
     content = <ProxiesTab view={view} actions={actions} onBuy={() => openDialog("proxy")} />
   } else {

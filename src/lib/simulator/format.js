@@ -102,3 +102,20 @@ export function panelAgo(seconds) {
 export function panelRentLeft(days) {
   return days >= 1 ? `${Math.floor(days)} d` : panelDuration(days * 1440)
 }
+
+// Short coin numbers for chart axes: "850", "12k", "1.2M". The chart title names the unit.
+export function panelCoinsAxis(units) {
+  if (missing(units)) return ""
+  const coins = Math.round(units * 1000)
+  const abs = Math.abs(coins)
+  const sign = coins < 0 ? MINUS : ""
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`
+  if (abs >= 1e4) return `${sign}${Math.round(abs / 1e3)}k`
+  return `${sign}${grouped(abs, 0)}`
+}
+
+export function panelPercent(value, digits = 0) {
+  if (missing(value)) return "—"
+  const text = `${Math.abs(value).toFixed(digits)}%`
+  return value > 0 ? `+${text}` : value < 0 ? `${MINUS}${text}` : text
+}

@@ -80,16 +80,19 @@ function pickStrategy(state) {
 }
 
 // Which items a new bot trades and how. 2 to 4 items, with slots and budget around the usual values.
+// Items switched off for all bots on the Trading tab stay off, and the budget stays under its cap.
 function newBotItems(state) {
   const order = [...C.ITEMS].sort(() => random(state) - 0.5)
   const enabled = new Set(order.slice(0, 2 + Math.floor(random(state) * 3)).map((item) => item.id))
   return perItem((item) => {
-    const on = enabled.has(item.id)
+    const rule = state.itemRules?.[item.id] ?? { enabled: true, maxBudget: null }
+    const on = enabled.has(item.id) && rule.enabled
     const slots = clamp(Math.round(item.defaultSlots * (0.75 + 0.5 * random(state))), 1, C.MAX_ITEM_SLOTS)
+    const budget = Math.round(item.defaultBudget * (0.7 + 0.6 * random(state)))
     return {
       enabled: on,
       sellOnly: on && random(state) < 0.12,
-      budget: Math.round(item.defaultBudget * (0.7 + 0.6 * random(state))),
+      budget: rule.maxBudget === null ? budget : Math.min(budget, rule.maxBudget),
       slots,
       priceMode: random(state) < 0.15 ? "fixed" : "market",
       stock: on ? slots + Math.floor(random(state) * slots) : 0,
@@ -167,6 +170,12 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     accounts: [],
     proxies: [],
     nextProxy: 0,
+    itemRules: perItem(() => ({ enabled: true, maxBudget: null })),
+    prices: perItem((item) => ({ sell: item.sell, buy: item.buy })),
+    priceSamples: [],
+    itemCum: perItem(() => emptyTradeCount()),
+    botCum: {},
+    marks: [],
     cash: C.START_CASH,
     bank: 0,
     competitor: C.COMPETITOR_BASE,
@@ -189,9 +198,54 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     goalReached: false,
   }
   // A new game starts empty: no accounts, no proxies, no history. Charts fill in as time passes.
+  // Only the item prices on the auction have a first sample, because the market exists without you.
   state.online = computeOnline(state, state.minute)
+  samplePrices(state)
+  markHour(state)
   allocate(state, settings)
   return state
+}
+
+function emptyTradeCount() {
+  return { sold: 0, revenue: 0, bought: 0, spent: 0 }
+}
+
+function copyCounts(map) {
+  return Object.fromEntries(Object.entries(map).map(([key, value]) => [key, { ...value }]))
+}
+
+// Hourly snapshot of the running totals, so the Trading tab can tell what happened in any period.
+function markHour(state) {
+  pushCapped(state.marks, { minute: state.minute, items: copyCounts(state.itemCum), bots: copyCounts(state.botCum) }, C.TRADING_HOURS + 1)
+}
+
+function samplePrices(state) {
+  const prices = {}
+  for (const item of C.ITEMS) {
+    const price = state.prices[item.id]
+    prices[item.id] = { sell: price.sell, buy: price.buy }
+  }
+  pushCapped(state.priceSamples, { minute: state.minute, prices }, C.PRICE_SAMPLES)
+}
+
+// Item prices drift a little every few minutes, pulled back towards their usual level.
+function movePrices(state) {
+  for (const item of C.ITEMS) {
+    const price = state.prices[item.id]
+    for (const side of ["sell", "buy"]) {
+      const base = item[side]
+      const next = price[side] + C.ITEM_PRICE_PULL * (base - price[side]) + C.ITEM_PRICE_NOISE * base * noise(state)
+      price[side] = clamp(next, base * (1 - C.ITEM_PRICE_DRIFT_MAX), base * (1 + C.ITEM_PRICE_DRIFT_MAX))
+    }
+    price.sell = Math.max(price.sell, price.buy * C.ITEM_MIN_SPREAD)
+  }
+}
+
+function countTrade(state, account, itemId, field, amount) {
+  state.itemCum[itemId][field] += amount
+  const bot = (state.botCum[account.name] ??= { handle: account.handle, ...emptyTradeCount() })
+  bot.handle = account.handle
+  bot[field] += amount
 }
 
 export function itemProfit(item) {
@@ -471,10 +525,11 @@ function tradeMinute(state, account, speed, verbose) {
       (fixed ? C.FIXED_PRICE_RATE : 1) *
       slotScale
 
+    const market = state.prices[item.id]
     const trades = Math.min(draw(state, rate), cfg.stock)
     if (trades > 0) {
-      const sellPrice = item.sell * (fixed ? 1 + C.FIXED_PRICE_MARKUP : 1)
-      const profitEach = sellPrice * (1 - C.AUCTION_TAX) - item.buy * (1 + C.AUCTION_TAX)
+      const sellPrice = market.sell * (fixed ? 1 + C.FIXED_PRICE_MARKUP : 1)
+      const profitEach = sellPrice * (1 - C.AUCTION_TAX) - market.buy * (1 + C.AUCTION_TAX)
       const coins = trades * profitEach * strategy.profit * (0.85 + 0.3 * random(state))
       const gross = trades * sellPrice
       cfg.stock -= trades
@@ -486,6 +541,8 @@ function tradeMinute(state, account, speed, verbose) {
       account.revenueNow += gross
       addTo("coinsEarned", coins, state.today, state.hour, state.totals)
       addTo("salesM", gross, state.today, state.hour, state.totals)
+      countTrade(state, account, item.id, "sold", trades)
+      countTrade(state, account, item.id, "revenue", gross)
       if (random(state) < 0.2) {
         botEvent(state, account, "sale", `${trades} × ${item.name} · ${panelCoins(gross)}`, verbose && random(state) < 0.3)
       }
@@ -499,13 +556,15 @@ function tradeMinute(state, account, speed, verbose) {
         const fills = Math.min(draw(state, rate * 1.1), room)
         if (fills > 0) {
           cfg.stock += fills
+          countTrade(state, account, item.id, "bought", fills)
+          countTrade(state, account, item.id, "spent", fills * market.buy * (1 + C.AUCTION_TAX))
           if (random(state) < 0.08) {
-            botEvent(state, account, "filled", `Buy order filled · ${fills} × ${item.name} at ${panelCoins(item.buy)} each`)
+            botEvent(state, account, "filled", `Buy order filled · ${fills} × ${item.name} at ${panelCoins(market.buy)} each`)
           }
         }
       }
       if (random(state) < 0.004) {
-        botEvent(state, account, "order", `Buy order created · ${C.ORDER_UNITS} × ${item.name} at ${panelCoins(item.buy)}`)
+        botEvent(state, account, "order", `Buy order created · ${C.ORDER_UNITS} × ${item.name} at ${panelCoins(market.buy)}`)
       }
     } else {
       cfg.orders = 0
@@ -664,10 +723,15 @@ export function stepMinute(state, settings) {
   if (minute % C.SAMPLE_MINUTES === 0) {
     state.samples.push({ minute, online: state.online, cpu: state.cpu, ram: (state.ramUsed / vps.ramGb) * 100 })
     if (state.samples.length > C.MAX_SAMPLES) state.samples.splice(0, state.samples.length - C.MAX_SAMPLES)
+    movePrices(state)
+    samplePrices(state)
   }
 
   state.minute += 1
-  if (state.minute % 60 === 0) closeHour(state)
+  if (state.minute % 60 === 0) {
+    closeHour(state)
+    markHour(state)
+  }
   if (state.minute % MINUTES_PER_DAY === 0) closeDay(state)
 
   if (!state.goalReached && state.totals.revenue - state.totals.costs >= C.GOAL_EUR) {
@@ -864,6 +928,38 @@ export function assignProxy(state, settings, slot, proxyId) {
   return { ok: true }
 }
 
+// Trading tab: switch an item on or off for every bot and cap the budget each bot may use for it.
+// New accounts follow the same rule. maxBudget is in units of 1 000 coins, or null for no cap.
+export function setItemForAll(state, settings, itemId, rule) {
+  const item = C.ITEMS.find((entry) => entry.id === itemId)
+  if (!item) return { ok: false, error: "Unknown item." }
+  const current = state.itemRules[itemId]
+  const next = {
+    enabled: rule.enabled ?? current.enabled,
+    maxBudget: rule.maxBudget === undefined ? current.maxBudget : rule.maxBudget,
+  }
+  if (next.maxBudget !== null) {
+    if (!(next.maxBudget > 0)) return { ok: false, error: "Enter a budget above zero, or leave it empty for no limit." }
+    next.maxBudget = Math.min(C.MAX_ITEM_BUDGET, Math.round(next.maxBudget))
+  }
+  state.itemRules[itemId] = next
+  for (const account of state.accounts) {
+    const cfg = account.items[itemId]
+    if (rule.enabled !== undefined) {
+      cfg.enabled = next.enabled
+      if (!cfg.enabled) cfg.orders = 0
+    }
+    if (next.maxBudget !== null) cfg.budget = Math.min(cfg.budget, next.maxBudget)
+  }
+  const parts = []
+  if (rule.enabled !== undefined) parts.push(next.enabled ? "traded by all bots" : "not traded by any bot")
+  if (rule.maxBudget !== undefined) {
+    parts.push(next.maxBudget === null ? "no budget limit" : `budget limit ${panelCoins(next.maxBudget)} per bot`)
+  }
+  logEvent(state, `${item.name}: ${parts.join(", ")}`, "info", "", "settings")
+  return { ok: true }
+}
+
 // Save the trading settings of one bot. `items` holds { enabled, sellOnly, budget, slots, priceMode } per item.
 export function setBotItems(state, settings, slot, items) {
   const account = findAccount(state, slot)
@@ -988,6 +1084,77 @@ function summarizeAccount(state, account) {
   }
 }
 
+// Periods of the Trading tab: how far back they look and how many hours each chart point covers.
+export const TRADING_PERIODS = {
+  day: { hours: 24, bucketHours: 1, label: "24 h" },
+  week: { hours: 7 * 24, bucketHours: 6, label: "7 days" },
+  month: { hours: 30 * 24, bucketHours: 24, label: "30 days" },
+}
+
+function diffCounts(now, before) {
+  const base = before ?? emptyTradeCount()
+  return {
+    sold: now.sold - base.sold,
+    revenue: now.revenue - base.revenue,
+    bought: now.bought - base.bought,
+    spent: now.spent - base.spent,
+  }
+}
+
+function bucketLabel(minute, bucketHours) {
+  if (bucketHours >= 24) return `Day ${dayOf(minute)}`
+  if (bucketHours > 1) return `D${dayOf(minute)} ${timeOfDay(minute)}`
+  return timeOfDay(minute)
+}
+
+// Hourly profit and sales grouped into chart points. The last point is the period that is still running.
+function bucketSeries(state, { hours, bucketHours }) {
+  const size = bucketHours * 60
+  const currentStart = Math.floor(state.minute / size) * size
+  const count = Math.ceil(hours / bucketHours)
+  const firstStart = Math.max(currentStart - count * size, Math.floor(C.START_MINUTE / size) * size)
+  const points = []
+  for (let start = firstStart; start <= currentStart; start += size) {
+    points.push({ start, profit: 0, sales: 0 })
+  }
+  for (let i = state.history.length - 1; i >= 0; i--) {
+    const row = state.history[i]
+    const rowStart = row.minute - 60
+    if (rowStart < firstStart) break
+    const point = points[Math.floor((rowStart - firstStart) / size)]
+    if (point) {
+      point.profit += row.coinsEarned
+      point.sales += row.salesM
+    }
+  }
+  const last = points[points.length - 1]
+  last.profit += state.hour.coinsEarned
+  last.sales += state.hour.salesM
+  return points.map((point) => ({ ...point, label: bucketLabel(point.start, bucketHours) }))
+}
+
+function tradingPeriod(state, period) {
+  const marks = state.marks
+  const base = marks.length > period.hours ? marks[marks.length - 1 - period.hours] : marks[0]
+  const items = C.ITEMS.map((item) => ({ id: item.id, name: item.name, ...diffCounts(state.itemCum[item.id], base?.items[item.id]) }))
+  const rented = new Set(state.accounts.map((account) => account.name))
+  const bots = Object.entries(state.botCum)
+    .map(([name, now]) => ({ name, handle: now.handle, rented: rented.has(name), ...diffCounts(now, base?.bots[name]) }))
+    .filter((row) => row.rented || row.sold > 0 || row.bought > 0)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const points = bucketSeries(state, period)
+  const samples = state.priceSamples.slice(-Math.max(2, period.hours * (60 / C.SAMPLE_MINUTES)))
+  const shown = downsample(samples, 160)
+  return {
+    points,
+    profitTotal: sum(points.map((point) => point.profit)),
+    salesTotal: sum(points.map((point) => point.sales)),
+    items,
+    bots,
+    prices: shown.map((sample) => ({ minute: sample.minute, ...sample.prices })),
+  }
+}
+
 // Everything the dashboard shows, as fresh objects so React sees the change.
 export function summarize(state, settings) {
   const vps = vpsById(settings.vps)
@@ -1066,6 +1233,16 @@ export function summarize(state, settings) {
     competitor: state.competitor,
     demandFactor: demandFactorFor(price, state.competitor),
     samples: state.samples.slice(),
+    trading: {
+      day: tradingPeriod(state, TRADING_PERIODS.day),
+      week: tradingPeriod(state, TRADING_PERIODS.week),
+      month: tradingPeriod(state, TRADING_PERIODS.month),
+    },
+    itemRules: copyCounts(state.itemRules),
+    itemPrices: copyCounts(state.prices),
+    itemUse: Object.fromEntries(
+      C.ITEMS.map((item) => [item.id, state.accounts.filter((account) => account.items[item.id].enabled).length])
+    ),
     profitHistory: downsample(state.history, 240),
     recentHistory: state.history.slice(-48),
     events: state.events.slice(0, 40),
