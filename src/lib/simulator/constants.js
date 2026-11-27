@@ -9,12 +9,11 @@ export const VPS_SIZES = [
   { id: "XL", ramGb: 32, cores: 8, diskGb: 64, costPerMonth: 40 },
 ]
 
-// The run starts like the real panel: 7 bots on the 16 GB server, so one more fits before RAM runs out.
-export const START_VPS = "L"
-export const START_ACCOUNTS = 7
+// A new game starts from nothing: €25 of cash, the smallest server with nothing running on it,
+// no accounts and no proxies. The player rents the first account and buys the first proxy.
+// €25 covers both (a 7-day rent is €3, a proxy about €1.50 a month) with plenty left over.
+export const START_VPS = "S"
 export const START_CASH = 25
-// Days of rent left on each starting account, so the "rent expiring" card has something to show.
-export const START_RENT_DAYS = [5, 12, 26, 3, 19, 9, 30]
 
 // Accounts are rented up front from cash. Longer rentals are cheaper per day.
 export const RENT_OPTIONS = [
@@ -54,7 +53,6 @@ export const MIN_ACCOUNTS = 1
 export const MAX_ACCOUNTS = 20
 export const ACCOUNT_RENT_PER_WEEK = 3
 export const RENT_DAYS = 7
-export const PROXY_COST_PER_MONTH = 1.5
 
 // Items the bots flip on the in-game auction. Tax is taken on both the purchase and the sale.
 export const AUCTION_TAX = 0.02
@@ -89,14 +87,15 @@ export const MEMORY_BASE_RANGE_MB = 350
 export const MEMORY_GROWTH_MB_PER_HOUR = 12
 export const MEMORY_GROWTH_MAX_MB = 250
 
-// Proxies. Each one has a quality that changes the ban risk and how often it goes down.
-export const START_PROXIES = 8
+// Proxies. Each one has a quality that changes its price, the ban risk and how often it goes down.
+// The price is per month and paid per minute of use, like the server.
 export const PROXY_COUNTRIES = ["DE", "NL", "FR", "PL", "SE", "FI", "CZ", "AT", "DK", "BE", "ES", "IT"]
 export const PROXY_QUALITIES = {
-  good: { label: "good", ban: 0.7, down: 0.5 },
-  average: { label: "average", ban: 1, down: 1 },
-  poor: { label: "poor", ban: 1.6, down: 2 },
+  good: { label: "good", ban: 0.7, down: 0.5, costPerMonth: 2 },
+  average: { label: "average", ban: 1, down: 1, costPerMonth: 1.5 },
+  poor: { label: "poor", ban: 1.6, down: 2, costPerMonth: 1 },
 }
+export const MAX_PROXIES = 30
 
 export const STRATEGIES = [
   {

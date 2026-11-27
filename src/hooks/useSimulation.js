@@ -3,12 +3,14 @@ import { VERBOSE_MAX_SPEED } from "@/lib/simulator/constants"
 import {
   allocate,
   assignProxy,
+  buyProxy,
   cancelOrders,
   changeServer,
   createSimulation,
   defaultSettings,
   extendRent,
   logEvent,
+  removeProxy,
   rentAccount,
   restartAccount,
   restartScript,
@@ -30,10 +32,9 @@ const UI_UPDATE_MS = 100
 const MAX_STEPS_PER_FRAME = 3000
 const MAX_FRAME_MS = 250
 
+// A new game starts empty, with no events in any log.
 function startSimulation(settings) {
-  const sim = createSimulation(SEED, settings)
-  logEvent(sim, "Simulation started. Every number here is made up.", "info")
-  return sim
+  return createSimulation(SEED, settings)
 }
 
 // Runs the business simulator in the browser and gives the panel a fresh summary ten times a second.
@@ -150,6 +151,8 @@ export function useSimulation() {
     transfer: (slot, units) => act(transferToBank, slot, units),
     setLabel: (slot, label) => act(setLabel, slot, label),
     assignProxy: (slot, proxyId) => act(assignProxy, slot, proxyId),
+    buyProxy: (quality) => act(buyProxy, quality),
+    removeProxy: (proxyId) => act(removeProxy, proxyId),
     setBotItems: (slot, items) => act(setBotItems, slot, items),
   }
 

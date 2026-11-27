@@ -8,7 +8,7 @@ export default function PanelProvider({ children }) {
   const simulation = useSimulation()
   const [theme, setTheme] = usePanelTheme()
   const [tab, setTab] = useState("accounts")
-  // Open dialog: { type: "rent" | "extend" | "upgrade", slot, key }. The key gives each opening a fresh form.
+  // Open dialog: { type: "rent" | "extend" | "upgrade" | "proxy", slot, key }. The key gives each opening a fresh form.
   const [dialog, setDialog] = useState(null)
 
   const openDialog = useCallback((type, slot) => setDialog({ type, slot, key: Date.now() }), [])

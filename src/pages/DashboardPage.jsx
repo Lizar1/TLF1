@@ -18,6 +18,7 @@ export default function DashboardPage() {
           onUpgrade={() => openDialog("upgrade")}
           onSetEnabled={actions.setEnabled}
           onRestart={actions.restart}
+          onBuyProxy={() => openDialog("proxy")}
         />
       ) : (
         <PanelCard className="max-w-xl">

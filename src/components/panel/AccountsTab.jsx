@@ -5,13 +5,21 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import BarChart from "@/components/panel/BarChart"
 import { AccountCell, Table, Td, Th } from "@/components/panel/DataTable"
+import EmptyState, { EmptyNote } from "@/components/panel/EmptyState"
 import LineChart from "@/components/panel/LineChart"
 import { BOT_STATUS } from "@/components/panel/labels"
 import { CardDivider, Coins, PanelCard, StatBlock } from "@/components/panel/PanelCard"
 import ProgressBar from "@/components/panel/ProgressBar"
 import Segmented from "@/components/panel/Segmented"
 import StatusPill from "@/components/panel/StatusPill"
-import { LOT_SLOTS, RENT_WARNING_DAYS, SAMPLE_MINUTES } from "@/lib/simulator/constants"
+import {
+  LOT_SLOTS,
+  NO_PROXY_BAN_MULTIPLIER,
+  PROXY_QUALITIES,
+  RENT_OPTIONS,
+  RENT_WARNING_DAYS,
+  SAMPLE_MINUTES,
+} from "@/lib/simulator/constants"
 import { dayOf, timeOfDay } from "@/lib/simulator/engine"
 import { panelAgo, panelCoins, panelDuration, panelEur, panelGb, panelInt, panelRentLeft } from "@/lib/simulator/format"
 import { cn } from "@/lib/utils"
@@ -104,6 +112,7 @@ function OnlineCard({ view }) {
         yLabels={false}
         dots={false}
         lastDot
+        emptyText="The chart fills in as time passes."
         ariaLabel={`Players online over the last ${hours} hours`}
         className="mt-3"
       />
@@ -112,7 +121,9 @@ function OnlineCard({ view }) {
         <span>now</span>
       </div>
       <p className="mt-1 text-[13px] text-p-muted">
-        min {panelInt(Math.min(...values))} · max {panelInt(Math.max(...values))}
+        {values.length > 0
+          ? `min ${panelInt(Math.min(...values))} · max ${panelInt(Math.max(...values))}`
+          : "A point every 10 game minutes"}
       </p>
       <Segmented
         value={hours}
@@ -188,6 +199,18 @@ function ServerCard({ view, onUpgrade }) {
 
 function LoadChartsCard({ view }) {
   const day = view.samples.slice(-SAMPLES_PER_DAY)
+  if (day.length < 2) {
+    return (
+      <PanelCard className="col-span-full">
+        <p className="text-[15px]">Server CPU and memory, % (24 h, by 10 minutes)</p>
+        <EmptyNote height={96}>
+          {view.accounts.length === 0
+            ? "Nothing runs on the server yet. Rent an account and its bot will start here."
+            : "The charts fill in as time passes."}
+        </EmptyNote>
+      </PanelCard>
+    )
+  }
   return (
     <PanelCard className="col-span-full grid gap-6 md:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-3">
@@ -227,6 +250,63 @@ function StatusCell({ account, onUpgrade }) {
     <div className="flex flex-col items-start gap-1">
       <StatusPill tone={status.tone}>{status.label}</StatusPill>
       {detail}
+    </div>
+  )
+}
+
+// First screen of a new game: no accounts yet, so explain the three steps and offer the first rental.
+function FirstSteps({ cash, onRent }) {
+  const cheapestRent = RENT_OPTIONS[0]
+  const cheapestProxy = Math.min(...Object.values(PROXY_QUALITIES).map((plan) => plan.costPerMonth))
+  const steps = [
+    `Rent an account: from ${panelEur(cheapestRent.price)} for ${cheapestRent.days} days. Its bot starts trading on the server.`,
+    `Buy a proxy: from ${panelEur(cheapestProxy)} a month. Without one the bot is banned ${NO_PROXY_BAN_MULTIPLIER} times more often.`,
+    "Let the bot earn coins, then sell them for euros on the Marketplace tab and grow from there.",
+  ]
+  return (
+    <EmptyState
+      title="No accounts yet — rent your first account to start trading"
+      action={
+        <Button variant="panel" size="lg" onClick={onRent} className="px-4">
+          <Plus aria-hidden="true" />
+          Rent account
+        </Button>
+      }
+    >
+      <p>You start with {panelEur(cash)} of cash and the smallest server, with nothing running on it.</p>
+      <ol className="mx-auto mt-4 flex max-w-lg flex-col gap-2 text-left">
+        {steps.map((step, index) => (
+          <li key={step} className="flex gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-p-accent-soft font-panel-mono text-[13px] font-bold text-p-accent">
+              {index + 1}
+            </span>
+            <span>{step}</span>
+          </li>
+        ))}
+      </ol>
+    </EmptyState>
+  )
+}
+
+// Hint above the table while some accounts trade without a proxy.
+function ProxyHint({ view, onBuyProxy }) {
+  const without = view.accounts.filter((account) => !account.proxy && account.status !== "banned")
+  if (without.length === 0) return null
+  const names = without.slice(0, 3).map((account) => account.name).join(", ")
+  const freeProxy = view.proxies.some((proxy) => proxy.bot === null)
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-p-warn-soft px-4 py-3 text-[14px] text-p-warn">
+      <span className="min-w-0 flex-1">
+        <span className="font-semibold">
+          {without.length === 1 ? `${names} has no proxy` : `${without.length} accounts have no proxy (${names}${without.length > 3 ? "…" : ""})`}
+        </span>{" "}
+        and {without.length === 1 ? "is" : "are"} banned {NO_PROXY_BAN_MULTIPLIER} times more often.
+        {freeProxy && " A free proxy is waiting on the Proxies tab."}
+      </span>
+      <Button variant="panel" size="sm" onClick={onBuyProxy}>
+        <Plus aria-hidden="true" />
+        Buy proxy
+      </Button>
     </div>
   )
 }
@@ -349,9 +429,12 @@ function AccountsTable({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRest
 }
 
 // The "Accounts" tab: summary cards, server load and the accounts table.
-export default function AccountsTab({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRestart }) {
+export default function AccountsTab({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRestart, onBuyProxy }) {
+  const empty = view.accounts.length === 0
   return (
     <div className="flex flex-col gap-6">
+      {/* A new game has nothing to show yet, so the first steps come first. */}
+      {empty && <FirstSteps cash={view.cash} onRent={onRent} />}
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
         <BalanceCard view={view} />
         <SalesCard view={view} />
@@ -362,14 +445,19 @@ export default function AccountsTab({ view, onRent, onExtend, onUpgrade, onSetEn
         <ServerCard view={view} onUpgrade={onUpgrade} />
         <LoadChartsCard view={view} />
       </div>
-      <AccountsTable
-        view={view}
-        onRent={onRent}
-        onExtend={onExtend}
-        onUpgrade={onUpgrade}
-        onSetEnabled={onSetEnabled}
-        onRestart={onRestart}
-      />
+      {!empty && (
+        <>
+          <ProxyHint view={view} onBuyProxy={onBuyProxy} />
+          <AccountsTable
+            view={view}
+            onRent={onRent}
+            onExtend={onExtend}
+            onUpgrade={onUpgrade}
+            onSetEnabled={onSetEnabled}
+            onRestart={onRestart}
+          />
+        </>
+      )}
     </div>
   )
 }

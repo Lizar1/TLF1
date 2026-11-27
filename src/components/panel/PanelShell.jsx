@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
+import BuyProxyDialog from "@/components/panel/BuyProxyDialog"
 import PanelTopBar from "@/components/panel/PanelTopBar"
 import RentDialog from "@/components/panel/RentDialog"
 import UpgradeDialog from "@/components/panel/UpgradeDialog"
@@ -59,6 +60,9 @@ export default function PanelShell({ title, children }) {
           onConfirm={(days) => (extendAccount ? actions.extend(extendAccount.slot, days) : actions.rent(days))}
           onUpgrade={() => openDialog("upgrade")}
         />
+      )}
+      {dialog?.type === "proxy" && (
+        <BuyProxyDialog key={dialog.key} open onOpenChange={onOpenChange} view={view} onConfirm={actions.buyProxy} />
       )}
       {dialog?.type === "upgrade" && (
         <UpgradeDialog key={dialog.key} open onOpenChange={onOpenChange} view={view} onConfirm={actions.setServer} />

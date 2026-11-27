@@ -138,13 +138,14 @@ function newAccount(state, slot, minute, rentUntil) {
   }
 }
 
-function newProxy(state, index) {
-  const r = random(state)
+function newProxy(state, quality) {
+  const index = state.nextProxy++
   return {
     id: `px-${String(index + 1).padStart(2, "0")}`,
-    country: C.PROXY_COUNTRIES[index % C.PROXY_COUNTRIES.length],
-    quality: r < 0.4 ? "good" : r < 0.85 ? "average" : "poor",
+    country: C.PROXY_COUNTRIES[Math.floor(random(state) * C.PROXY_COUNTRIES.length)],
+    quality,
     slot: null,
+    boughtAt: state.minute,
   }
 }
 
@@ -165,6 +166,7 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     minute: C.START_MINUTE,
     accounts: [],
     proxies: [],
+    nextProxy: 0,
     cash: C.START_CASH,
     bank: 0,
     competitor: C.COMPETITOR_BASE,
@@ -186,34 +188,10 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     nextEventId: 1,
     goalReached: false,
   }
-  for (let i = 0; i < C.START_PROXIES; i++) state.proxies.push(newProxy(state, i))
-  for (let slot = 0; slot < C.START_ACCOUNTS; slot++) {
-    const rentDays = C.START_RENT_DAYS[slot % C.START_RENT_DAYS.length]
-    const account = newAccount(state, slot, state.minute, state.minute + rentDays * MINUTES_PER_DAY)
-    linkProxy(state, account, state.proxies[slot])
-    state.accounts.push(account)
-  }
+  // A new game starts empty: no accounts, no proxies, no history. Charts fill in as time passes.
   state.online = computeOnline(state, state.minute)
   allocate(state, settings)
-  prefillSamples(state, settings)
   return state
-}
-
-// The panel shows a week of online, CPU and RAM history from the first second, so fill it in with
-// the same formulas the simulation uses. No money moves here.
-function prefillSamples(state, settings) {
-  const vps = vpsById(settings.vps)
-  const load = state.capacity > 0 ? state.accounts.filter((a) => a.holdsRam).length / state.capacity : 0
-  const ramShare = (state.ramUsed / vps.ramGb) * 100
-  for (let i = C.MAX_SAMPLES; i >= 1; i--) {
-    const minute = state.minute - i * C.SAMPLE_MINUTES
-    state.samples.push({
-      minute,
-      online: computeOnline(state, minute),
-      cpu: clamp(3 + load * C.CPU_AT_FULL_CAPACITY + 2.5 * noise(state), 0, 100),
-      ram: clamp(ramShare + 1.5 * noise(state), 0, 100),
-    })
-  }
 }
 
 export function itemProfit(item) {
@@ -390,6 +368,10 @@ function closeDay(state) {
   } else {
     logEvent(state, `Day ${day} begins`, "info")
   }
+}
+
+export function proxyCostPerMonth(state) {
+  return state.proxies.reduce((total, proxy) => total + C.PROXY_QUALITIES[proxy.quality].costPerMonth, 0)
 }
 
 export function memoryOf(account, minute) {
@@ -633,7 +615,7 @@ export function stepMinute(state, settings) {
 
   // 3. Running costs, spread over every minute. Rent is paid up front when an account is rented.
   addCost(state, "costVps", vps.costPerMonth / 30 / MINUTES_PER_DAY)
-  addCost(state, "costProxy", (state.proxies.length * C.PROXY_COST_PER_MONTH) / 30 / MINUTES_PER_DAY)
+  addCost(state, "costProxy", proxyCostPerMonth(state) / 30 / MINUTES_PER_DAY)
 
   // 4. Every few hours the bots send their coins above the threshold to the bank account.
   if (minute % (C.TRANSFER_EVERY_HOURS * 60) === 0) {
@@ -827,6 +809,43 @@ export function setLabel(state, settings, slot, label) {
   return { ok: true }
 }
 
+// Buy a proxy of the chosen quality. It is linked at once to the first account that has none.
+// Like the server it is paid per minute, so buying needs cash above zero.
+export function buyProxy(state, settings, quality) {
+  const plan = C.PROXY_QUALITIES[quality]
+  if (!plan) return { ok: false, error: "Choose a proxy quality." }
+  if (state.proxies.length >= C.MAX_PROXIES) return { ok: false, error: `The panel holds at most ${C.MAX_PROXIES} proxies.` }
+  if (state.cash <= 0) return { ok: false, error: "Not enough cash to buy a proxy." }
+  const proxy = newProxy(state, quality)
+  state.proxies.push(proxy)
+  const account = state.accounts.find((item) => !item.proxyId && item.bannedUntil <= state.minute)
+  if (account) {
+    linkProxy(state, account, proxy)
+    botEvent(state, account, "proxy", `Proxy ${proxy.id} (${proxy.country}, ${quality}) bought and linked`, true)
+  } else {
+    logEvent(state, `Proxy ${proxy.id} (${proxy.country}, ${quality}) bought, not linked yet`, "info", "", "proxy")
+  }
+  allocate(state, settings)
+  return { ok: true, id: proxy.id, bot: account ? account.name : null }
+}
+
+// Cancel a proxy: it stops costing money, and its account runs without one.
+export function removeProxy(state, settings, proxyId) {
+  const index = state.proxies.findIndex((proxy) => proxy.id === proxyId)
+  if (index < 0) return { ok: false, error: "This proxy no longer exists." }
+  const proxy = state.proxies[index]
+  const account = proxy.slot === null ? null : findAccount(state, proxy.slot)
+  if (account) {
+    linkProxy(state, account, null)
+    botEvent(state, account, "proxy", `Proxy ${proxy.id} cancelled, the account has no proxy now`, true)
+  } else {
+    logEvent(state, `Proxy ${proxy.id} cancelled`, "info", "", "proxy")
+  }
+  state.proxies.splice(index, 1)
+  allocate(state, settings)
+  return { ok: true }
+}
+
 // Link a proxy to an account, or pass null to run without one.
 export function assignProxy(state, settings, slot, proxyId) {
   const account = findAccount(state, slot)
@@ -1004,7 +1023,17 @@ export function summarize(state, settings) {
     capacity,
     ramSlotsUsed: accounts.filter((account) => account.holdsRam).length,
     accounts,
-    proxies: state.proxies.map((proxy) => ({ ...proxy, bot: proxy.slot === null ? null : botName(proxy.slot) })),
+    proxies: state.proxies.map((proxy) => {
+      const account = proxy.slot === null ? null : state.accounts.find((item) => item.slot === proxy.slot)
+      return {
+        ...proxy,
+        bot: account ? account.name : null,
+        handle: account ? account.handle : null,
+        down: Boolean(account && account.proxyDownUntil > minute),
+        costPerMonth: C.PROXY_QUALITIES[proxy.quality].costPerMonth,
+      }
+    }),
+    proxyCostPerMonth: proxyCostPerMonth(state),
     activeBots: accounts.filter((account) => account.status === "trading").length,
     enabledBots: accounts.filter((account) => !account.disabled).length,
     errorBots: accounts.filter((account) => account.status === "error" || account.status === "banned").length,
