@@ -190,6 +190,7 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     priceChange: null,
     orders: [],
     nextOrder: 1001,
+    commands: [],
     days: [],
     price: C.DEFAULT_PRICE,
     demandFactor: 1,
@@ -366,6 +367,13 @@ function botEvent(state, account, kind, text, toFeed = false) {
   if (toFeed) logEvent(state, text, KIND_TONE[kind] ?? "info", account.name, kind)
 }
 
+// Command log: what was asked of the panel, by whom, and whether it was done.
+// source is "you" for the player's actions, or "script" / "panel" / "auto-price" for automatic ones.
+export function logCommand(state, { target = "", command, detail = "", ok = true, source = "you" }) {
+  state.commands.unshift({ id: state.nextEventId++, minute: state.minute, target, command, detail, ok, source })
+  if (state.commands.length > C.MAX_COMMANDS) state.commands.length = C.MAX_COMMANDS
+}
+
 // Every cost is taken from cash and counted in today's, this hour's and the all-time totals.
 function addCost(state, kind, amount) {
   state.cash -= amount
@@ -487,6 +495,7 @@ export function allocate(state, settings) {
     linkProxy(state, account, null)
     state.accounts.splice(i, 1)
     logEvent(state, "Rent ended, account returned", "warn", account.name, "rent")
+    logCommand(state, { target: account.name, command: "Return account", detail: "rent ended", source: "panel" })
   }
 
   let holders = 0
@@ -498,6 +507,7 @@ export function allocate(state, settings) {
       Object.assign(account, newAccount(state, account.slot, minute, account.rentUntil), keep)
       addCost(state, "costReplace", C.REPLACE_COST)
       botEvent(state, account, "rent", `New account rented to replace the banned one (−${formatCash(C.REPLACE_COST)})`, true)
+      logCommand(state, { target: account.name, command: "Replace banned account", detail: `−${formatCash(C.REPLACE_COST)}`, source: "panel" })
     }
     if (account.bannedUntil > minute) {
       account.status = "banned"
@@ -732,6 +742,7 @@ export function stepMinute(state, settings) {
     if (sent > 0) {
       state.bank += sent
       logEvent(state, `Bots sent ${panelCoins(sent)} to the bank`, "info", "", "transfer")
+      logCommand(state, { target: "all bots", command: "Transfer to bank", detail: panelCoins(sent), source: "script" })
     }
   }
 
@@ -739,7 +750,9 @@ export function stepMinute(state, settings) {
   if (settings.autoPrice && minute >= state.autoNextAt) {
     const next = autoPriceFor(state, settings)
     if (state.autoValue !== null && Math.abs(next - state.autoValue) >= 0.00005) {
-      logEvent(state, `Auto-price: lot price ${formatPerMillion(state.autoValue)} → ${formatPerMillion(next)} per 1M coins`, "info", "", "settings")
+      const change = `${formatPerMillion(state.autoValue)} → ${formatPerMillion(next)} per 1M coins`
+      logEvent(state, `Auto-price: lot price ${change}`, "info", "", "settings")
+      logCommand(state, { target: "marketplace", command: "Change lot price", detail: change, source: "auto-price" })
     }
     state.autoValue = next
     state.autoNextAt = minute + C.AUTO_PRICE_EVERY_MINUTES
@@ -1351,6 +1364,7 @@ export function summarize(state, settings) {
     profitHistory: downsample(state.history, 240),
     recentHistory: state.history.slice(-48),
     events: state.events.slice(0, 200),
+    commands: state.commands.slice(0, 200),
     goal: { target: C.GOAL_EUR, reached: state.goalReached },
   }
 }

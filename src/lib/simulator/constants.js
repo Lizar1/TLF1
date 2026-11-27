@@ -212,6 +212,7 @@ export const SPEEDS = [0, 1, 10, 100, 1000, 10000]
 // Small sales and per-bot messages are only written to the log at this speed or slower.
 export const VERBOSE_MAX_SPEED = 100
 export const MAX_EVENTS = 300
+export const MAX_COMMANDS = 300
 export const MAX_HISTORY_HOURS = 4000
 
 export const PRESETS = [

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { VERBOSE_MAX_SPEED } from "@/lib/simulator/constants"
+import { ITEMS, VERBOSE_MAX_SPEED } from "@/lib/simulator/constants"
 import {
   allocate,
   assignProxy,
+  botName,
   buyProxy,
   cancelOrders,
   changeServer,
@@ -11,6 +12,7 @@ import {
   createSimulation,
   defaultSettings,
   extendRent,
+  logCommand,
   removeProxy,
   rentAccount,
   restartAccount,
@@ -25,6 +27,7 @@ import {
   summarize,
   transferToBank,
 } from "@/lib/simulator/engine"
+import { panelCoins, panelEur } from "@/lib/simulator/format"
 
 // The same seed on every reset, so runs can be compared fairly.
 const SEED = 20261123
@@ -35,6 +38,15 @@ const GAME_MS_PER_MINUTE = 60000
 // backlog for the next frames, never thrown away, so the clock stays exact even on a slow device.
 const STEP_BUDGET_MS = 12
 const RATE_CHECK_MS = 1000
+
+// Lot prices are kept per 1 000 coins; the command log shows them per 1M coins like the Marketplace tab.
+const perMillion = (price) => panelEur(price * 1000)
+
+function describeRule(itemId, rule) {
+  const name = ITEMS.find((item) => item.id === itemId)?.name ?? itemId
+  if (rule.enabled !== undefined) return `${name}: ${rule.enabled ? "trade" : "don't trade"}`
+  return `${name}: ${rule.maxBudget === null ? "no budget limit" : `budget ≤ ${panelCoins(rule.maxBudget)}`}`
+}
 
 // A new game starts empty, with no events in any log.
 function startSimulation(settings) {
@@ -121,42 +133,63 @@ export function useSimulation() {
 
   const update = useCallback((patch) => commit({ ...settingsRef.current, ...patch }), [commit])
 
+  // Writes a player action to the command log: done, or rejected with the reason.
+  const record = useCallback((entry, result) => {
+    logCommand(simRef.current, {
+      ...entry,
+      ok: result.ok !== false,
+      detail: result.ok === false ? result.error : entry.detail ?? "",
+    })
+  }, [])
+
   // Marketplace: a new lot price per unit (1 000 coins). Big changes need confirm: true.
   const changePrice = useCallback(
     (price, confirm) => {
       const result = checkLotPrice(simRef.current, settingsRef.current, price, confirm)
+      // A change waiting for confirmation is not a command yet.
+      if (!result.needsConfirm) {
+        record({ target: "marketplace", command: "Change lot price", detail: `${perMillion(price)} per 1M coins` }, result)
+      }
       if (result.ok) commit({ ...settingsRef.current, price })
+      else refresh()
       return result
     },
-    [commit]
+    [commit, record, refresh]
   )
 
   const setAutoPrice = useCallback(
     ({ enabled, min, max }) => {
       const result = checkAutoPrice(simRef.current, settingsRef.current, { enabled, min, max })
+      const detail = enabled ? `on, ${perMillion(min)}–${perMillion(max)} per 1M coins` : "off"
+      record({ target: "marketplace", command: "Auto-price", detail }, result)
       if (result.ok) commit({ ...settingsRef.current, autoPrice: enabled, autoMin: min, autoMax: max })
+      else refresh()
       return result
     },
-    [commit]
+    [commit, record, refresh]
   )
 
-  // Runs an engine action, then shows the result at once, even while the clock is paused.
+  // Runs an engine action, writes it to the command log, then shows the result at once, even while
+  // the clock is paused. `entry` is { target, command, detail }, or a function of the result.
   const act = useCallback(
-    (action, ...args) => {
+    (entry, action, ...args) => {
       const result = action(simRef.current, settingsRef.current, ...args)
+      record(typeof entry === "function" ? entry(result) : entry, result)
       refresh()
       return result
     },
-    [refresh]
+    [record, refresh]
   )
 
   const setServer = useCallback(
     (vpsId) => {
       const result = changeServer(simRef.current, settingsRef.current, vpsId)
+      record({ target: "server", command: "Change server", detail: `plan ${vpsId}` }, result)
       if (result.ok) commit({ ...settingsRef.current, vps: vpsId })
+      else refresh()
       return result
     },
-    [commit]
+    [commit, record, refresh]
   )
 
   const setSpeed = useCallback((next) => {
@@ -180,21 +213,41 @@ export function useSimulation() {
     setServer,
     setSpeed,
     reset,
-    rent: (days) => act(rentAccount, days),
-    extend: (slot, days) => act(extendRent, slot, days),
-    setEnabled: (slot, enabled) => act(setAccountEnabled, slot, enabled),
-    restart: (slot) => act(restartAccount, slot),
-    restartScript: (slot) => act(restartScript, slot),
-    setPaused: (slot, paused) => act(setPaused, slot, paused),
-    setSleeping: (slot, sleeping) => act(setSleeping, slot, sleeping),
-    cancelOrders: (slot) => act(cancelOrders, slot),
-    transfer: (slot, units) => act(transferToBank, slot, units),
-    setLabel: (slot, label) => act(setLabel, slot, label),
-    assignProxy: (slot, proxyId) => act(assignProxy, slot, proxyId),
-    buyProxy: (quality) => act(buyProxy, quality),
-    removeProxy: (proxyId) => act(removeProxy, proxyId),
-    setBotItems: (slot, items) => act(setBotItems, slot, items),
-    setItemForAll: (itemId, rule) => act(setItemForAll, itemId, rule),
+    rent: (days) =>
+      act((result) => ({ target: result.name ?? "", command: "Rent account", detail: `${days} days` }), rentAccount, days),
+    extend: (slot, days) =>
+      act({ target: botName(slot), command: "Extend rent", detail: `${days} days` }, extendRent, slot, days),
+    setEnabled: (slot, enabled) =>
+      act({ target: botName(slot), command: enabled ? "Enable" : "Disable" }, setAccountEnabled, slot, enabled),
+    restart: (slot) => act({ target: botName(slot), command: "Restart game" }, restartAccount, slot),
+    restartScript: (slot) => act({ target: botName(slot), command: "Restart script" }, restartScript, slot),
+    setPaused: (slot, paused) =>
+      act({ target: botName(slot), command: paused ? "Pause" : "Resume" }, setPaused, slot, paused),
+    setSleeping: (slot, sleeping) =>
+      act({ target: botName(slot), command: sleeping ? "Sleep (log out)" : "Wake up" }, setSleeping, slot, sleeping),
+    cancelOrders: (slot) =>
+      act({ target: botName(slot), command: "Cancel all orders", detail: "no new orders for 1 hour" }, cancelOrders, slot),
+    transfer: (slot, units) =>
+      act({ target: botName(slot), command: "Transfer to bank", detail: panelCoins(units) }, transferToBank, slot, units),
+    setLabel: (slot, label) =>
+      act({ target: botName(slot), command: "Rename", detail: label ? `“${label}”` : "name cleared" }, setLabel, slot, label),
+    assignProxy: (slot, proxyId) =>
+      act(
+        { target: botName(slot), command: proxyId ? "Link proxy" : "Unlink proxy", detail: proxyId ?? "" },
+        assignProxy,
+        slot,
+        proxyId
+      ),
+    buyProxy: (quality) =>
+      act(
+        (result) => ({ target: result.bot ?? "", command: "Buy proxy", detail: result.id ? `${result.id}, ${quality}` : quality }),
+        buyProxy,
+        quality
+      ),
+    removeProxy: (proxyId) => act({ target: "", command: "Cancel proxy", detail: proxyId }, removeProxy, proxyId),
+    setBotItems: (slot, items) => act({ target: botName(slot), command: "Save trading settings" }, setBotItems, slot, items),
+    setItemForAll: (itemId, rule) =>
+      act({ target: "all bots", command: "Items for all bots", detail: describeRule(itemId, rule) }, setItemForAll, itemId, rule),
   }
 
   return { view, settings, speed, actions }
