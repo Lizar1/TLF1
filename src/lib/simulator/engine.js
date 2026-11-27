@@ -852,8 +852,11 @@ export function assignProxy(state, settings, slot, proxyId) {
   if (!account) return GONE
   const proxy = proxyId ? state.proxies.find((item) => item.id === proxyId) : null
   if (proxyId && !proxy) return { ok: false, error: "This proxy no longer exists." }
-  if (proxy && proxy.slot !== null && proxy.slot !== slot) {
-    return { ok: false, error: `This proxy is used by ${botName(proxy.slot)}.` }
+  // Moving a proxy that another account uses leaves that account without one.
+  const previous = proxy && proxy.slot !== null && proxy.slot !== slot ? findAccount(state, proxy.slot) : null
+  if (previous) {
+    linkProxy(state, previous, null)
+    botEvent(state, previous, "proxy", `Proxy ${proxy.id} moved to ${account.name}, no proxy now`, true)
   }
   linkProxy(state, account, proxy)
   botEvent(state, account, "proxy", proxy ? `Proxy changed to ${proxy.id} (${proxy.country})` : "Proxy removed", true)
