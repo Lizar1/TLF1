@@ -404,7 +404,7 @@ function closeHour(state) {
 
   if (state.minute >= state.spikeUntil && random(state) < C.SPIKE_CHANCE_PER_HOUR) {
     state.spikeUntil = state.minute + C.SPIKE_MINUTES
-    logEvent(state, "Online spike: many players joined, sales speed up", "good")
+    if (state.accounts.length > 0) logEvent(state, "Online spike: many players joined, sales speed up", "good", "", "game")
   }
 }
 
@@ -417,10 +417,12 @@ function closeDay(state) {
     account.earnedToday = 0
   }
   const day = dayOf(state.minute)
+  // Before the first rental there is nothing to report, so the feed stays empty.
+  if (state.accounts.length === 0) return
   if (isWeekend(state.minute) && !isWeekend(state.minute - 1)) {
-    logEvent(state, `Day ${day}: weekend, more players online`, "good")
+    logEvent(state, `Day ${day}: weekend, more players online`, "good", "", "game")
   } else {
-    logEvent(state, `Day ${day} begins`, "info")
+    logEvent(state, `Day ${day} begins`, "info", "", "game")
   }
 }
 
@@ -543,9 +545,15 @@ function tradeMinute(state, account, speed, verbose) {
       addTo("salesM", gross, state.today, state.hour, state.totals)
       countTrade(state, account, item.id, "sold", trades)
       countTrade(state, account, item.id, "revenue", gross)
-      if (random(state) < 0.2) {
-        botEvent(state, account, "sale", `${trades} × ${item.name} · ${panelCoins(gross)}`, verbose && random(state) < 0.3)
-      }
+      // Every sale goes to the bot's own events. The shared live feed gets all of them at normal speeds,
+      // and one in ten when time runs fast, so the feed stays readable.
+      botEvent(
+        state,
+        account,
+        "sale",
+        `${trades} × ${item.name} · ${panelCoins(gross)} (${panelCoins(sellPrice)} each)`,
+        verbose || random(state) < 0.1
+      )
     }
 
     // Buy orders keep the stock topped up to about twice the market slots.
@@ -697,7 +705,9 @@ export function stepMinute(state, settings) {
   state.demandFactor = demandFactorFor(state.price, state.competitor)
   const demandPerHour = C.BASE_DEMAND_PER_HOUR * onlineFactor * state.demandFactor
   const ordersPerMinute = demandPerHour / ((C.ORDER_MIN + C.ORDER_MAX) / 2) / 60
-  if (random(state) < ordersPerMinute) {
+  // With fewer coins in the bank than the smallest order, the lot is not listed and no buyer comes.
+  const listed = state.bank >= C.ORDER_MIN
+  if (listed && random(state) < ordersPerMinute) {
     const size = Math.round(C.ORDER_MIN + random(state) * (C.ORDER_MAX - C.ORDER_MIN))
     if (state.bank >= size) {
       const euros = size * state.price
@@ -710,7 +720,7 @@ export function stepMinute(state, settings) {
     } else {
       addTo("missedOrders", 1, state.today, state.hour, state.totals)
       if (verbose) {
-        logEvent(state, `A buyer wanted ${panelCoins(size)}, but the bank had only ${panelCoins(state.bank)}`, "warn", "", "market")
+        logEvent(state, `A buyer wanted ${panelCoins(size)}, but the bank had only ${panelCoins(state.bank)}`, "warn", "", "missed")
       }
     }
   }
@@ -736,7 +746,7 @@ export function stepMinute(state, settings) {
 
   if (!state.goalReached && state.totals.revenue - state.totals.costs >= C.GOAL_EUR) {
     state.goalReached = true
-    logEvent(state, `Goal reached: €${C.GOAL_EUR} total profit`, "good")
+    logEvent(state, `Goal reached: €${C.GOAL_EUR} total profit`, "good", "", "game")
   }
 }
 
@@ -1245,7 +1255,7 @@ export function summarize(state, settings) {
     ),
     profitHistory: downsample(state.history, 240),
     recentHistory: state.history.slice(-48),
-    events: state.events.slice(0, 40),
+    events: state.events.slice(0, 200),
     goal: { target: C.GOAL_EUR, reached: state.goalReached },
   }
 }

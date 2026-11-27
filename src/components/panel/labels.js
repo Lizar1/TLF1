@@ -28,6 +28,16 @@ export const EVENT_KINDS = {
   proxy: { tone: "warn", label: "proxy" },
   command: { tone: "muted", label: "command" },
   settings: { tone: "muted", label: "settings" },
+  market: { tone: "good", label: "marketplace sale" },
+  missed: { tone: "warn", label: "missed order" },
+  server: { tone: "accent", label: "server" },
+  game: { tone: "muted", label: "game" },
+}
+
+// Groups for the filter on the Live tab.
+export const LIVE_GROUPS = {
+  sales: ["sale", "market"],
+  game: ["rent", "proxy", "ban", "error", "restart", "server", "command", "settings", "cancelled", "game", "missed"],
 }
 
 // "status 57 s ago" for a trading bot (simulated time since its last sale), otherwise what the bot is doing.

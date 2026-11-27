@@ -97,7 +97,7 @@ export function useSimulation() {
     (patch) => {
       const prev = settingsRef.current
       if (patch.autoPrice !== undefined && patch.autoPrice !== prev.autoPrice) {
-        logEvent(simRef.current, patch.autoPrice ? "Auto-price on" : "Auto-price off", "info")
+        logEvent(simRef.current, patch.autoPrice ? "Auto-price on" : "Auto-price off", "info", "", "settings")
       }
       commit({ ...prev, ...patch })
     },

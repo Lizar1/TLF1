@@ -1,4 +1,5 @@
 import AccountsTab from "@/components/panel/AccountsTab"
+import LiveTab from "@/components/panel/LiveTab"
 import { PanelCard } from "@/components/panel/PanelCard"
 import PanelShell from "@/components/panel/PanelShell"
 import ProxiesTab from "@/components/panel/ProxiesTab"
@@ -25,6 +26,8 @@ export default function DashboardPage() {
     )
   } else if (tab === "trading") {
     content = <TradingTab view={view} actions={actions} onRent={() => openDialog("rent")} />
+  } else if (tab === "live") {
+    content = <LiveTab view={view} onRent={() => openDialog("rent")} />
   } else if (tab === "proxies") {
     content = <ProxiesTab view={view} actions={actions} onBuy={() => openDialog("proxy")} />
   } else {
