@@ -29,6 +29,9 @@ export const EVENT_KINDS = {
   command: { tone: "muted", label: "command" },
   settings: { tone: "muted", label: "settings" },
   market: { tone: "good", label: "marketplace sale" },
+  delivery: { tone: "good", label: "marketplace order" },
+  refund: { tone: "bad", label: "refund" },
+  withdraw: { tone: "accent", label: "withdrawal" },
   missed: { tone: "warn", label: "missed order" },
   server: { tone: "accent", label: "server" },
   game: { tone: "muted", label: "game" },
@@ -36,7 +39,7 @@ export const EVENT_KINDS = {
 
 // Groups for the filter on the Live tab.
 export const LIVE_GROUPS = {
-  sales: ["sale", "market"],
+  sales: ["sale", "market", "delivery", "refund", "withdraw"],
   game: ["rent", "proxy", "ban", "error", "restart", "server", "command", "settings", "cancelled", "game", "missed"],
 }
 

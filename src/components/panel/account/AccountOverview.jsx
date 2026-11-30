@@ -2,7 +2,7 @@ import BarChart from "@/components/panel/BarChart"
 import { statusLine } from "@/components/panel/labels"
 import { Coins, PanelCard, StatBlock } from "@/components/panel/PanelCard"
 import StatusPill from "@/components/panel/StatusPill"
-import { FREE_THRESHOLD, LOT_SLOTS } from "@/lib/simulator/constants"
+import { LOT_SLOTS } from "@/lib/simulator/constants"
 import { panelCoins, panelInt } from "@/lib/simulator/format"
 
 function ProfitCard({ account }) {
@@ -104,7 +104,7 @@ export default function AccountOverview({ account, clock }) {
         <StatBlock
           label="Free for marketplace"
           value={panelCoins(account.freeForMarket)}
-          sub={`threshold ${panelCoins(FREE_THRESHOLD)}`}
+          sub={`threshold ${panelCoins(account.threshold)} kept for trading${account.marketOn ? "" : " · marketplace off"}`}
         />
       </PanelCard>
 

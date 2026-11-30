@@ -62,8 +62,8 @@ export default function UpgradeDialog({ open, onOpenChange, view, onConfirm }) {
                 <span className="text-[13px] text-p-muted">Up to {botsFor(plan)} bots</span>
               </span>
               <span className="text-right font-panel-mono font-bold whitespace-nowrap tabular-nums">
-                {panelEur(plan.costPerMonth, 0)}
-                <span className="font-normal text-p-muted"> / month</span>
+                {plan.costPerWeek === 0 ? "free" : panelEur(plan.costPerWeek, 0)}
+                {plan.costPerWeek > 0 && <span className="font-normal text-p-muted"> / week</span>}
               </span>
             </button>
           ))}

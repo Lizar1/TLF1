@@ -1,12 +1,13 @@
 // Every number the business simulator uses lives here, so the model can be tuned in one place.
-// All prices are made up for the demo. The engine counts coins in units of 1 000 coins;
-// the panel always shows them as coins (see COINS_PER_UNIT).
+// All prices are made up for the demo. The engine counts coins in units of 1M coins;
+// the panel always shows them as coins (see COINS_PER_UNIT). Money is in euros.
 
+// The smallest server is free. Bigger ones cost money per week, paid per minute of use.
 export const VPS_SIZES = [
-  { id: "S", ramGb: 4, cores: 1, diskGb: 10, costPerMonth: 5 },
-  { id: "M", ramGb: 8, cores: 2, diskGb: 20, costPerMonth: 10 },
-  { id: "L", ramGb: 16, cores: 4, diskGb: 32, costPerMonth: 20 },
-  { id: "XL", ramGb: 32, cores: 8, diskGb: 64, costPerMonth: 40 },
+  { id: "S", ramGb: 4, cores: 1, diskGb: 10, costPerWeek: 0 },
+  { id: "M", ramGb: 8, cores: 2, diskGb: 20, costPerWeek: 5 },
+  { id: "L", ramGb: 16, cores: 4, diskGb: 32, costPerWeek: 12 },
+  { id: "XL", ramGb: 32, cores: 8, diskGb: 64, costPerWeek: 25 },
 ]
 
 // A new game starts from nothing: €25 of cash, the smallest server with nothing running on it,
@@ -56,16 +57,16 @@ export const RENT_DAYS = 7
 
 // Items the bots flip on the in-game auction. Tax is taken on both the purchase and the sale.
 export const AUCTION_TAX = 0.02
-// Neutral item names, so nothing points at a real game. Prices are in units of 1 000 coins.
+// Neutral item names, so nothing points at a real game. Prices are in units of 1M coins.
 // defaultSlots and defaultBudget are a typical bot's settings for the item.
 export const ITEMS = [
-  { id: "crystal", name: "Crystal", buy: 1.0, sell: 1.2, tradesPerHour: 15, speed: "Fast", defaultSlots: 16, defaultBudget: 70 },
-  { id: "gem", name: "Gem", buy: 1.5, sell: 2.0, tradesPerHour: 6, speed: "Medium", defaultSlots: 12, defaultBudget: 80 },
-  { id: "ore", name: "Ore", buy: 4.0, sell: 4.7, tradesPerHour: 3, speed: "Medium", defaultSlots: 10, defaultBudget: 170 },
-  { id: "relic", name: "Relic", buy: 16.1, sell: 17.1, tradesPerHour: 1.5, speed: "Slow", defaultSlots: 6, defaultBudget: 400 },
+  { id: "crystal", name: "Crystal", buy: 1.0, sell: 1.2, tradesPerHour: 22, speed: "Fast", defaultSlots: 16, defaultBudget: 70 },
+  { id: "gem", name: "Gem", buy: 1.5, sell: 2.0, tradesPerHour: 9, speed: "Medium", defaultSlots: 12, defaultBudget: 80 },
+  { id: "ore", name: "Ore", buy: 4.0, sell: 4.7, tradesPerHour: 4.5, speed: "Medium", defaultSlots: 10, defaultBudget: 170 },
+  { id: "relic", name: "Relic", buy: 16.1, sell: 17.1, tradesPerHour: 2.2, speed: "Slow", defaultSlots: 6, defaultBudget: 400 },
 ]
 
-export const COINS_PER_UNIT = 1000
+export const COINS_PER_UNIT = 1000000
 
 // Market prices of the items drift around the prices above: checked every SAMPLE_MINUTES, pulled back
 // towards the usual price, never more than PRICE_DRIFT_MAX away. A lot always sells above an order.
@@ -85,8 +86,10 @@ export const MAX_ITEM_BUDGET = 2000
 // "Fixed" price mode sells a little above the market, but more slowly.
 export const FIXED_PRICE_MARKUP = 0.03
 export const FIXED_PRICE_RATE = 0.6
-// Coins a bot keeps for itself; anything above this is free to sell on the marketplace.
-export const FREE_THRESHOLD = 5
+// Coins each account keeps for trading (its threshold, 150–200M, random per account).
+// Free = balance − threshold is what can be sold on the marketplace.
+export const THRESHOLD_MIN = 150
+export const THRESHOLD_RANGE = 50
 export const MAX_BOT_EVENTS = 80
 export const ORDER_PAUSE_MINUTES = 60
 export const SCRIPT_RESTART_MINUTES = 1
@@ -99,11 +102,11 @@ export const MEMORY_GROWTH_MB_PER_HOUR = 12
 export const MEMORY_GROWTH_MAX_MB = 250
 
 // Proxies. Each one has a quality that changes its price, the ban risk and how often it goes down.
-// The price is per month and paid per minute of use, like the server.
+// The price is per month and paid per minute of use, like the server. The cheapest is €1 a month.
 export const PROXY_COUNTRIES = ["DE", "NL", "FR", "PL", "SE", "FI", "CZ", "AT", "DK", "BE", "ES", "IT"]
 export const PROXY_QUALITIES = {
-  good: { label: "good", ban: 0.7, down: 0.5, costPerMonth: 2 },
-  average: { label: "average", ban: 1, down: 1, costPerMonth: 1.5 },
+  good: { label: "good", ban: 0.7, down: 0.5, costPerMonth: 1.5 },
+  average: { label: "average", ban: 1, down: 1, costPerMonth: 1.2 },
   poor: { label: "poor", ban: 1.6, down: 2, costPerMonth: 1 },
 }
 export const MAX_PROXIES = 30
@@ -165,47 +168,63 @@ export const ERROR_RESTART_MINUTES = 10
 export const PROXY_DOWN_CHANCE_PER_HOUR = 0.002
 export const PROXY_DOWN_MINUTES = 30
 
-// Bots send their coins to the bank account every few hours.
-export const TRANSFER_EVERY_HOURS = 3
-
-// Marketplace where the bank sells coins for euros. Prices are euros per 1M coins.
-export const PRICE_MIN = 0.005
-export const PRICE_MAX = 0.02
-export const PRICE_STEP = 0.0005
-export const DEFAULT_PRICE = 0.01
-export const COMPETITOR_BASE = 0.01
-export const COMPETITOR_MIN = 0.0075
-export const COMPETITOR_MAX = 0.0125
-export const COMPETITOR_PULL = 0.25
-export const COMPETITOR_NOISE = 0.0006
-export const AUTO_PRICE_UNDERCUT = 0.0002
-export const AUTO_PRICE_FLOOR = 0.008
-export const AUTO_PRICE_CEILING = 0.015
-// Auto-price looks at the competitors at most this often.
-export const AUTO_PRICE_EVERY_MINUTES = 30
+// ---------- Marketplace (where coins are sold for euros). Prices are euros per 1M coins. ----------
+export const PRICE_MIN = 0.05
+export const PRICE_MAX = 20
+export const DEFAULT_PRICE = 1.2
 // A manual price change bigger than this share asks for confirmation.
 export const PRICE_CONFIRM_CHANGE = 0.3
-// Other sellers on the marketplace. Only sellers that are online, deliver at once and have at least
-// COMPETITOR_MIN_REVIEWS reviews count as the competitor. offset is how far their usual price sits from the base.
-export const SELLERS = [
-  { name: "Seller A", offset: 0, reviews: 840, instant: true },
-  { name: "Seller B", offset: 0.0004, reviews: 2300, instant: true },
-  { name: "Seller C", offset: -0.0006, reviews: 60, instant: true },
-  { name: "Seller D", offset: 0.0009, reviews: 410, instant: false },
-  { name: "Seller E", offset: -0.0002, reviews: 150, instant: true },
+// Other sellers: about 50 of them, priced around €0.95–1.40 per 1M coins.
+export const SELLER_COUNT = 50
+export const SELLER_PRICE_MIN = 0.95
+export const SELLER_PRICE_MAX = 1.4
+export const SELLER_PULL = 0.2
+export const SELLER_NOISE = 0.025
+export const SELLER_ONLINE_CHANCE = 0.7
+export const SELLER_FLIP_CHANCE = 0.12
+export const SELLER_INSTANT_CHANCE = 0.65
+export const SELLER_REPLACE_CHANCE = 0.03
+export const SELLER_TITLES = [
+  "⚡ Fast delivery, any amount",
+  "💰 Cheap coins 24/7",
+  "🚀 Instant coins, any amount",
+  "✅ Trusted seller, big stock",
+  "🔥 Best price today",
+  "💎 Bulk deals for big orders",
+  "⏱ Delivery in 1 minute",
+  "🛡 Safe trade, money back",
+  "🎁 Bonus for every review",
+  "📦 Huge stock, low price",
+  "🌙 Online at night too",
+  "⭐ 5-star service",
 ]
-export const COMPETITOR_MIN_REVIEWS = 100
-export const SELLER_ONLINE_CHANCE = 0.8
-export const MAX_ORDERS_KEPT = 120
-export const DAYS_KEPT = 30
-// Coins buyers want per hour when my price equals the competitor's and 15k players are online.
-export const BASE_DEMAND_PER_HOUR = 60
-// How strongly buyers react to price: demand scales with (competitor / my price) ^ this.
-export const DEMAND_ELASTICITY = 4
-export const DEMAND_FACTOR_MIN = 0.05
-export const DEMAND_FACTOR_MAX = 3
-export const ORDER_MIN = 10
-export const ORDER_MAX = 60
+// Auto-price defaults.
+export const AUTO_PRICE_MIN = 0.8
+export const AUTO_PRICE_MAX = 1.5
+export const AUTO_PRICE_STEP = 0.01
+export const AUTO_PRICE_REVIEWS = 100
+export const AUTO_PRICE_EVERY_MINUTES = 30
+// Orders per game hour when you are the cheapest online instant seller. Rank 2, 3… get fewer.
+export const ORDER_RATE_TOP = 2.4
+export const ORDER_RANK_POWER = 1.1
+// Order sizes in M: mostly 5–100, sometimes 200–600.
+export const ORDER_MIN = 5
+export const ORDER_SMALL_MAX = 100
+export const ORDER_BIG_CHANCE = 0.06
+export const ORDER_BIG_MIN = 200
+export const ORDER_BIG_MAX = 600
+export const REFUND_CHANCE = 0.05
+export const REVIEW_CHANCE = 0.7
+// Buyers who leave a review get this bonus in coins, like the real business.
+export const REVIEW_BONUS = 0.07
+// A paid order is confirmed this many game minutes later; its money can be withdrawn this many hours after that.
+export const CONFIRM_MIN_MINUTES = 5
+export const CONFIRM_MAX_MINUTES = 60
+export const WITHDRAW_AFTER_HOURS = 6
+export const MAX_ORDERS_KEPT = 600
+export const DAYS_KEPT = 365
+export const BOT_LOG_LINES = 500
+export const COMPETITOR_HISTORY_HOURS = 7 * 24
 
 export const GOAL_EUR = 50
 export const START_MINUTE = 8 * 60

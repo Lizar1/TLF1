@@ -5,8 +5,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, Td, Th } from "@/components/panel/DataTable"
 import { PanelCard } from "@/components/panel/PanelCard"
 import Segmented from "@/components/panel/Segmented"
-import { COINS_PER_UNIT, LOT_SLOTS, MAX_ITEM_SLOTS } from "@/lib/simulator/constants"
-import { panelCoins } from "@/lib/simulator/format"
+import { LOT_SLOTS, MAX_ITEM_SLOTS } from "@/lib/simulator/constants"
 import { cn } from "@/lib/utils"
 
 const PRICE_MODES = [
@@ -22,7 +21,7 @@ function toDraft(items) {
       {
         enabled: item.enabled,
         sellOnly: item.sellOnly,
-        budget: String(Math.round(item.budget * COINS_PER_UNIT)),
+        budget: String(Math.round(item.budget)),
         slots: String(item.slots),
         priceMode: item.priceMode,
       },
@@ -52,7 +51,7 @@ export default function TradingSettings({ account, actions }) {
     const items = Object.fromEntries(
       Object.entries(draft).map(([id, item]) => [
         id,
-        { ...item, budget: Number(item.budget.replace(/[\s,]/g, "")) / COINS_PER_UNIT, slots: Number(item.slots) },
+        { ...item, budget: Number(item.budget.replace(/[\s,]/g, "")), slots: Number(item.slots) },
       ])
     )
     const result = actions.setBotItems(account.slot, items)
@@ -82,7 +81,7 @@ export default function TradingSettings({ account, actions }) {
               <Th className="w-[18%]">Item</Th>
               <Th className="w-[11%]">Trade</Th>
               <Th className="w-[19%] whitespace-normal">Don&apos;t buy (sell-off only)</Th>
-              <Th align="right" className="w-[19%]">Budget (coins)</Th>
+              <Th align="right" className="w-[19%]">Budget (million coins)</Th>
               <Th align="right" className="w-[12%]">Slots</Th>
               <Th className="pl-8">Price</Th>
             </tr>
@@ -163,7 +162,7 @@ export default function TradingSettings({ account, actions }) {
         </Button>
         <p className="text-[13px] text-p-muted">
           {message ||
-            `More slots and budget mean more trades. Fixed price sells about 3% higher but slower. A full ${panelCoins(1)} budget fills about one order.`}
+            `More slots and budget mean more trades. Fixed price sells about 3% higher but slower. The budget is how many coins a bot may tie up in one item.`}
         </p>
       </div>
     </PanelCard>

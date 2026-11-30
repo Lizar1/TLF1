@@ -43,10 +43,10 @@ export function CommandsCard({ account, minute, actions }) {
 
   const transfer = (event) => {
     event.preventDefault()
-    const coins = Number(amount.replace(/[\s,]/g, ""))
-    const result = run(actions.transfer(account.slot, coins / 1000))
+    const millions = Number(amount.replace(/[\s,]/g, ""))
+    const result = run(actions.transfer(account.slot, millions))
     if (result.ok) {
-      setSent(`Sent ${panelCoins(coins / 1000)} to the bank.`)
+      setSent(`Sent ${panelCoins(millions)} to the bank.`)
       setAmount("")
     } else {
       setSent("")
@@ -139,21 +139,21 @@ export function CommandsCard({ account, minute, actions }) {
       <Section title="Bank">
         <form onSubmit={transfer} className="flex flex-wrap gap-2">
           <label htmlFor={`transfer-${account.slot}`} className="sr-only">
-            Coins to send to the bank
+            Million coins to send to the bank
           </label>
           <Input
             id={`transfer-${account.slot}`}
             inputMode="numeric"
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
-            placeholder={`coins, up to ${panelCoins(account.coins, { unit: false })}`}
+            placeholder={`million coins, up to ${Math.floor(account.coins)}`}
             className={cn(inputClass, "w-56")}
           />
           <Button type="submit" variant="panel" size="lg" className="px-4" disabled={account.status === "banned"}>
             Transfer to bank
           </Button>
         </form>
-        <Hint>The bank account sells coins on the marketplace for euros.</Hint>
+        <Hint>The bank also sells on the marketplace. It has no threshold, so all its coins can be sold.</Hint>
         {sent && !error && <Hint className="text-p-good">{sent}</Hint>}
       </Section>
 

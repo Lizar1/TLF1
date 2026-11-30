@@ -7,8 +7,7 @@ import {
   buyProxy,
   cancelOrders,
   changeServer,
-  checkAutoPrice,
-  checkLotPrice,
+  changeLotPrice,
   createSimulation,
   defaultSettings,
   extendRent,
@@ -18,14 +17,18 @@ import {
   restartAccount,
   restartScript,
   setAccountEnabled,
+  setAccountMarket,
+  setAutoPrice as setAutoPriceRules,
   setBotItems,
   setItemForAll,
   setLabel,
   setPaused,
   setSleeping,
+  setStockLimit,
   stepMinute,
   summarize,
   transferToBank,
+  withdrawMarket,
 } from "@/lib/simulator/engine"
 import { panelCoins, panelEur } from "@/lib/simulator/format"
 import { deleteGame, loadGame, saveGame, serialize, writeLocal } from "@/lib/simulator/persistence"
@@ -43,8 +46,8 @@ const RATE_CHECK_MS = 1000
 // The game is saved to the backend this often (real time) while anything changes.
 const SAVE_EVERY_MS = 5000
 
-// Lot prices are kept per 1 000 coins; the command log shows them per 1M coins like the Marketplace tab.
-const perMillion = (price) => panelEur(price * 1000)
+// Lot prices are euros per 1M coins.
+const perMillion = (price) => panelEur(price)
 
 function describeRule(itemId, rule) {
   const name = ITEMS.find((item) => item.id === itemId)?.name ?? itemId
@@ -253,31 +256,18 @@ export function useSimulation() {
     })
   }, [])
 
-  // Marketplace: a new lot price per unit (1 000 coins). Big changes need confirm: true.
+  // Marketplace: a new lot price (euros per 1M coins). A change over 30% needs confirm: true.
   const changePrice = useCallback(
     (price, confirm) => {
-      const result = checkLotPrice(simRef.current, settingsRef.current, price, confirm)
+      const result = changeLotPrice(simRef.current, settingsRef.current, price, confirm)
       // A change waiting for confirmation is not a command yet.
       if (!result.needsConfirm) {
         record({ target: "marketplace", command: "Change lot price", detail: `${perMillion(price)} per 1M coins` }, result)
       }
-      if (result.ok) commit({ ...settingsRef.current, price })
-      else refresh()
+      refresh()
       return result
     },
-    [commit, record, refresh]
-  )
-
-  const setAutoPrice = useCallback(
-    ({ enabled, min, max }) => {
-      const result = checkAutoPrice(simRef.current, settingsRef.current, { enabled, min, max })
-      const detail = enabled ? `on, ${perMillion(min)}–${perMillion(max)} per 1M coins` : "off"
-      record({ target: "marketplace", command: "Auto-price", detail }, result)
-      if (result.ok) commit({ ...settingsRef.current, autoPrice: enabled, autoMin: min, autoMax: max })
-      else refresh()
-      return result
-    },
-    [commit, record, refresh]
+    [record, refresh]
   )
 
   // Runs an engine action, writes it to the command log, then shows the result at once, even while
@@ -326,10 +316,25 @@ export function useSimulation() {
   const actions = {
     update,
     changePrice,
-    setAutoPrice,
     setServer,
     setSpeed,
     reset,
+    setAutoPrice: (rules) =>
+      act(
+        {
+          target: "marketplace",
+          command: "Auto-price",
+          detail: rules.enabled ? `on, ${perMillion(rules.min)}–${perMillion(rules.max)} per 1M coins, step ${perMillion(rules.step)}` : "off",
+        },
+        setAutoPriceRules,
+        rules
+      ),
+    setStockLimit: (units) =>
+      act({ target: "marketplace", command: "Stock limit", detail: units > 0 ? panelCoins(units) : "no limit" }, setStockLimit, units),
+    withdraw: () =>
+      act((result) => ({ target: "marketplace", command: "Withdraw to cash", detail: result.ok ? perMillion(result.amount) : "" }), withdrawMarket),
+    setAccountMarket: (slot, on) =>
+      act({ target: botName(slot), command: on ? "Marketplace on" : "Marketplace off" }, setAccountMarket, slot, on),
     rent: (days) =>
       act((result) => ({ target: result.name ?? "", command: "Rent account", detail: `${days} days` }), rentAccount, days),
     extend: (slot, days) =>

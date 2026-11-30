@@ -9,7 +9,7 @@ import { usePanel } from "@/hooks/usePanel"
 
 // Page after log in: a copy of the real accounts panel, driven by the business simulation.
 export default function DashboardPage() {
-  const { view, settings, actions, tab, openDialog } = usePanel()
+  const { view, actions, tab, openDialog } = usePanel()
   const rent = () => openDialog("rent")
 
   let content
@@ -21,7 +21,7 @@ export default function DashboardPage() {
       content = <LiveTab view={view} onRent={rent} />
       break
     case "marketplace":
-      content = <MarketplaceTab view={view} settings={settings} actions={actions} />
+      content = <MarketplaceTab view={view} actions={actions} />
       break
     case "proxies":
       content = <ProxiesTab view={view} actions={actions} onBuy={() => openDialog("proxy")} />

@@ -65,11 +65,14 @@ export function panelInt(value) {
   return signed(value, grouped(Math.round(value), 0))
 }
 
-// Engine units (1 000 coins each) as coins: "13 400 coins". Numbers of a million or more are shortened
-// to "2.1M coins" on cards. With { unit: false } (table cells) the full number is shown without the word.
+// The engine counts coins in units of 1M coins.
+const COINS_PER_UNIT = 1000000
+
+// Engine units as coins: "13 400 coins". Numbers of a million or more are shortened to "2.1M coins"
+// on cards. With { unit: false } (table cells) the full number is shown without the word.
 export function panelCoins(units, { unit = true } = {}) {
   if (missing(units)) return "—"
-  const coins = Math.round(units * 1000)
+  const coins = Math.round(units * COINS_PER_UNIT)
   const abs = Math.abs(coins)
   const text = unit && abs >= 1e6 ? `${(abs / 1e6).toFixed(abs >= 1e8 ? 0 : 1)}M` : grouped(abs, 0)
   const sign = coins < 0 ? MINUS : ""
@@ -106,7 +109,7 @@ export function panelRentLeft(days) {
 // Short coin numbers for chart axes: "850", "12k", "1.2M". The chart title names the unit.
 export function panelCoinsAxis(units) {
   if (missing(units)) return ""
-  const coins = Math.round(units * 1000)
+  const coins = Math.round(units * COINS_PER_UNIT)
   const abs = Math.abs(coins)
   const sign = coins < 0 ? MINUS : ""
   if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`

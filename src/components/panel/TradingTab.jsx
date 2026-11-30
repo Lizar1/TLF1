@@ -8,7 +8,7 @@ import EmptyState from "@/components/panel/EmptyState"
 import LineChart from "@/components/panel/LineChart"
 import { PanelCard } from "@/components/panel/PanelCard"
 import Segmented from "@/components/panel/Segmented"
-import { AUCTION_TAX, COINS_PER_UNIT, ITEMS } from "@/lib/simulator/constants"
+import { AUCTION_TAX, ITEMS } from "@/lib/simulator/constants"
 import { TRADING_PERIODS, dayOf, timeOfDay } from "@/lib/simulator/engine"
 import { panelCoins, panelCoinsAxis, panelInt, panelPercent } from "@/lib/simulator/format"
 import { cn } from "@/lib/utils"
@@ -175,15 +175,15 @@ function ItemRules({ view, actions }) {
   const draftOf = (id) => {
     if (drafts[id] !== undefined) return drafts[id]
     const cap = view.itemRules[id].maxBudget
-    return cap === null ? "" : String(Math.round(cap * COINS_PER_UNIT))
+    return cap === null ? "" : String(Math.round(cap))
   }
 
   const applyBudget = (item) => {
     const text = draftOf(item.id).replace(/[\s,]/g, "")
-    const result = actions.setItemForAll(item.id, { maxBudget: text === "" ? null : Number(text) / COINS_PER_UNIT })
+    const result = actions.setItemForAll(item.id, { maxBudget: text === "" ? null : Number(text) })
     if (result.ok) {
       setDrafts({ ...drafts, [item.id]: undefined })
-      setMessage(text === "" ? `${item.name}: no budget limit.` : `${item.name}: budget limited to ${panelCoins(Number(text) / COINS_PER_UNIT)} per bot.`)
+      setMessage(text === "" ? `${item.name}: no budget limit.` : `${item.name}: budget limited to ${panelCoins(Number(text))} per bot.`)
     } else {
       setMessage(result.error)
     }
@@ -204,7 +204,7 @@ function ItemRules({ view, actions }) {
               <Th align="right">Margin after tax</Th>
               <Th align="right">Traded by</Th>
               <Th>Trade</Th>
-              <Th>Max budget per bot (coins)</Th>
+              <Th>Max budget per bot (million coins)</Th>
             </tr>
           </thead>
           <tbody>
@@ -250,7 +250,7 @@ function ItemRules({ view, actions }) {
                         value={draftOf(item.id)}
                         placeholder="no limit"
                         onChange={(event) => setDrafts({ ...drafts, [item.id]: event.target.value })}
-                        aria-label={`Max budget per bot for ${item.name}, coins`}
+                        aria-label={`Max budget per bot for ${item.name}, million coins`}
                         className="h-9 w-32 rounded-[10px] border-p-line bg-p-surface px-3 text-right font-panel-mono text-[14px] md:text-[14px]"
                       />
                       <Button type="submit" variant="panel-outline" size="sm" className="h-9">

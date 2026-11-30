@@ -11,16 +11,26 @@
 
 import * as C from "./constants.js"
 import { panelCoins } from "./format.js"
+import {
+  changeLotPrice as marketChangePrice,
+  createMarket,
+  freeOf,
+  marketDay,
+  marketHour,
+  marketMinute,
+  setAccountMarket as marketSetAccount,
+  setAutoPrice as marketSetAutoPrice,
+  setStockLimit as marketSetStockLimit,
+  summarizeMarket,
+  withdraw as marketWithdraw,
+} from "./market.js"
+import { draw, noise, random } from "./random.js"
 
 const MINUTES_PER_DAY = 1440
 
 export function defaultSettings() {
   return {
     vps: C.START_VPS,
-    price: C.DEFAULT_PRICE,
-    autoPrice: false,
-    autoMin: C.AUTO_PRICE_FLOOR,
-    autoMax: C.AUTO_PRICE_CEILING,
     verbose: true,
   }
 }
@@ -49,33 +59,12 @@ function emptyHour() {
 
 const mod = (value, base) => ((value % base) + base) % base
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
-const round = (value, step) => Math.round(value / step) * step
 const perItem = (make) => Object.fromEntries(C.ITEMS.map((item) => [item.id, make(item)]))
 const formatCash = (euros) => `€${euros.toFixed(2)}`
 // Lot prices are kept per 1 000 coins; the marketplace shows them per 1M coins.
-const formatPerMillion = (price) => `€${(price * 1000).toFixed(2)}`
 
 export function botName(slot) {
   return `bot_${String(slot + 1).padStart(2, "0")}`
-}
-
-// mulberry32: a small seeded random generator, so a reset with the same seed replays the same run.
-function random(state) {
-  state.seed = (state.seed + 0x6d2b79f5) | 0
-  let t = state.seed
-  t = Math.imul(t ^ (t >>> 15), t | 1)
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
-
-// Roughly bell-shaped noise between -1 and 1.
-function noise(state) {
-  return (random(state) + random(state) + random(state) - 1.5) / 1.5
-}
-
-// A whole number of events from an expected rate, for example 2.3 gives 2 or sometimes 3.
-function draw(state, expected) {
-  return Math.floor(expected) + (random(state) < expected % 1 ? 1 : 0)
 }
 
 function pickStrategy(state) {
@@ -84,18 +73,22 @@ function pickStrategy(state) {
 }
 
 // Which items a new bot trades and how. 2 to 4 items, with slots and budget around the usual values.
-// Items switched off for all bots on the Trading tab stay off, and the budget stays under its cap.
-function newBotItems(state) {
+// At least two of them keep buying, so a bot never runs dry. Items switched off for all bots on the
+// Trading tab stay off, and the budget stays under its cap.
+function newBotItems(state, { noSellOff = false } = {}) {
   const order = [...C.ITEMS].sort(() => random(state) - 0.5)
   const enabled = new Set(order.slice(0, 2 + Math.floor(random(state) * 3)).map((item) => item.id))
+  let buying = 0
   return perItem((item) => {
     const rule = state.itemRules?.[item.id] ?? { enabled: true, maxBudget: null }
     const on = enabled.has(item.id) && rule.enabled
     const slots = clamp(Math.round(item.defaultSlots * (0.75 + 0.5 * random(state))), 1, C.MAX_ITEM_SLOTS)
     const budget = Math.round(item.defaultBudget * (0.7 + 0.6 * random(state)))
+    const sellOnly = on && !noSellOff && buying >= 2 && random(state) < 0.25
+    if (on && !sellOnly) buying += 1
     return {
       enabled: on,
-      sellOnly: on && random(state) < 0.12,
+      sellOnly,
       budget: rule.maxBudget === null ? budget : Math.min(budget, rule.maxBudget),
       slots,
       priceMode: random(state) < 0.15 ? "fixed" : "market",
@@ -105,7 +98,7 @@ function newBotItems(state) {
   })
 }
 
-function newAccount(state, slot, minute, rentUntil) {
+function newAccount(state, slot, minute, rentUntil, options = {}) {
   return {
     slot,
     name: botName(slot),
@@ -134,7 +127,10 @@ function newAccount(state, slot, minute, rentUntil) {
     gameSince: minute,
     scriptSince: minute,
     proxyId: null,
-    items: newBotItems(state),
+    // Coins this account keeps for trading; only the rest can be sold on the marketplace.
+    threshold: Math.round(C.THRESHOLD_MIN + random(state) * C.THRESHOLD_RANGE),
+    marketOn: true,
+    items: newBotItems(state, options),
     soldNow: perItem(() => 0),
     revNow: perItem(() => 0),
     soldHours: perItem(() => []),
@@ -182,18 +178,8 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     marks: [],
     cash: C.START_CASH,
     bank: 0,
-    competitor: C.COMPETITOR_BASE,
-    competitorName: "",
-    sellers: C.SELLERS.map((seller) => ({ ...seller, price: C.COMPETITOR_BASE + seller.offset, online: true })),
-    autoValue: null,
-    autoNextAt: -1,
-    priceChange: null,
-    orders: [],
-    nextOrder: 1001,
     commands: [],
-    days: [],
-    price: C.DEFAULT_PRICE,
-    demandFactor: 1,
+    rentedTotal: 0,
     online: 0,
     cpu: 0,
     ramUsed: 0,
@@ -213,7 +199,7 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
   // A new game starts empty: no accounts, no proxies, no history. Charts fill in as time passes.
   // Only the item prices on the auction have a first sample, because the market exists without you.
   state.online = computeOnline(state, state.minute)
-  pickCompetitor(state)
+  createMarket(state)
   samplePrices(state)
   markHour(state)
   allocate(state, settings)
@@ -314,30 +300,6 @@ function computeOnline(state, minute) {
 }
 
 // The competitor is the cheapest seller who is online, delivers at once and has enough reviews.
-function pickCompetitor(state) {
-  const counted = state.sellers.filter(
-    (seller) => seller.online && seller.instant && seller.reviews >= C.COMPETITOR_MIN_REVIEWS
-  )
-  const pool = counted.length > 0 ? counted : state.sellers
-  const cheapest = pool.reduce((best, seller) => (seller.price < best.price ? seller : best))
-  state.competitor = cheapest.price
-  state.competitorName = cheapest.name
-}
-
-function autoPriceFor(state, settings) {
-  return clamp(round(state.competitor - C.AUTO_PRICE_UNDERCUT, 0.0001), settings.autoMin, settings.autoMax)
-}
-
-// My lot price per unit (1 000 coins). Auto-price keeps the value it last picked until it looks again.
-export function marketPrice(state, settings) {
-  if (!settings.autoPrice) return settings.price
-  return state.autoValue ?? autoPriceFor(state, settings)
-}
-
-export function demandFactorFor(price, competitor) {
-  return clamp((competitor / price) ** C.DEMAND_ELASTICITY, C.DEMAND_FACTOR_MIN, C.DEMAND_FACTOR_MAX)
-}
-
 // The shared event feed (Live tab). `kind` matches the bot event kinds below where there is one.
 export function logEvent(state, text, tone = "info", bot = "", kind = "") {
   state.events.unshift({ id: state.nextEventId++, minute: state.minute, text, tone, bot, kind })
@@ -411,8 +373,7 @@ function closeHour(state) {
     online: hour.onlineSum / minutes,
     cpu: hour.cpuSum / minutes,
     ram: hour.ramSum / minutes,
-    price: state.price,
-    competitor: state.competitor,
+    price: state.market.price,
   })
   if (state.history.length > C.MAX_HISTORY_HOURS) state.history.splice(0, state.history.length - C.MAX_HISTORY_HOURS)
   state.hour = emptyHour()
@@ -431,18 +392,7 @@ function closeHour(state) {
     }
   }
 
-  // Every seller's price drifts around their usual level, and sellers come and go.
-  for (const seller of state.sellers) {
-    const usual = C.COMPETITOR_BASE + seller.offset
-    const pull = C.COMPETITOR_PULL * (usual - seller.price)
-    seller.price = clamp(
-      round(seller.price + pull + C.COMPETITOR_NOISE * noise(state), 0.0001),
-      C.COMPETITOR_MIN,
-      C.COMPETITOR_MAX
-    )
-    seller.online = random(state) < C.SELLER_ONLINE_CHANCE
-  }
-  pickCompetitor(state)
+  marketHour(state)
 
   if (state.minute >= state.spikeUntil && random(state) < C.SPIKE_CHANCE_PER_HOUR) {
     state.spikeUntil = state.minute + C.SPIKE_MINUTES
@@ -451,7 +401,7 @@ function closeHour(state) {
 }
 
 function closeDay(state) {
-  pushCapped(state.days, { day: dayOf(state.minute - 1), ...state.today }, C.DAYS_KEPT)
+  marketDay(state, dayOf(state.minute))
   state.yesterday = state.today
   state.today = emptyDay()
   for (const account of state.accounts) {
@@ -625,6 +575,31 @@ function tradeMinute(state, account, speed, verbose) {
   }
 }
 
+// How marketplace events reach the rest of the game: day totals, the live feed and the command log.
+function marketHooks(state, verbose) {
+  return {
+    onSale(coins, euros) {
+      addTo("revenue", euros, state.today, state.hour, state.totals)
+      addTo("coinsSold", coins, state.today, state.hour, state.totals)
+      addTo("orders", 1, state.today, state.hour, state.totals)
+    },
+    onRefund(coins, euros) {
+      addTo("revenue", -euros, state.today, state.hour, state.totals)
+      addTo("coinsSold", -coins, state.today, state.hour, state.totals)
+      logEvent(state, `Order refunded (−€${euros.toFixed(2)})`, "warn", "", "refund")
+    },
+    onDelivery(account, text) {
+      if (account) botEvent(state, account, "delivery", text, true)
+      else if (verbose) logEvent(state, text, "money", "bank", "delivery")
+    },
+    onAutoPrice(from, to) {
+      const change = `€${from.toFixed(2)} → €${to.toFixed(2)} per 1M coins`
+      logEvent(state, `Auto-price: lot price ${change}`, "info", "", "settings")
+      logCommand(state, { target: "marketplace", command: "Change lot price", detail: change, source: "auto-price" })
+    },
+  }
+}
+
 export function stepMinute(state, settings) {
   const minute = state.minute
   const vps = vpsById(settings.vps)
@@ -683,6 +658,16 @@ export function stepMinute(state, settings) {
       continue
     }
 
+    const soldOut = C.ITEMS.every((item) => {
+      const cfg = account.items[item.id]
+      return !cfg.enabled || (cfg.sellOnly && cfg.stock <= 0)
+    })
+    if (soldOut) {
+      account.status = "idle"
+      account.note = "Sold out: every item is sell-off only. Turn buying back on in the trading settings."
+      continue
+    }
+
     account.status = "trading"
     account.note = proxy ? "" : "No proxy"
     tradeMinute(state, account, speed, verbose)
@@ -726,62 +711,11 @@ export function stepMinute(state, settings) {
   }
 
   // 3. Running costs, spread over every minute. Rent is paid up front when an account is rented.
-  addCost(state, "costVps", vps.costPerMonth / 30 / MINUTES_PER_DAY)
+  addCost(state, "costVps", vps.costPerWeek / 7 / MINUTES_PER_DAY)
   addCost(state, "costProxy", proxyCostPerMonth(state) / 30 / MINUTES_PER_DAY)
 
-  // 4. Every few hours the bots send their coins above the threshold to the bank account.
-  if (minute % (C.TRANSFER_EVERY_HOURS * 60) === 0) {
-    let sent = 0
-    for (const account of state.accounts) {
-      if (account.bannedUntil > minute || account.coins <= 0) continue
-      const amount = account.coins
-      sent += amount
-      account.coins = 0
-      botEvent(state, account, "transfer", `Sent ${panelCoins(amount)} to the bank`)
-    }
-    if (sent > 0) {
-      state.bank += sent
-      logEvent(state, `Bots sent ${panelCoins(sent)} to the bank`, "info", "", "transfer")
-      logCommand(state, { target: "all bots", command: "Transfer to bank", detail: panelCoins(sent), source: "script" })
-    }
-  }
-
-  // 5. Buyers on the marketplace. Cheaper than the competitor means more orders.
-  if (settings.autoPrice && minute >= state.autoNextAt) {
-    const next = autoPriceFor(state, settings)
-    if (state.autoValue !== null && Math.abs(next - state.autoValue) >= 0.00005) {
-      const change = `${formatPerMillion(state.autoValue)} → ${formatPerMillion(next)} per 1M coins`
-      logEvent(state, `Auto-price: lot price ${change}`, "info", "", "settings")
-      logCommand(state, { target: "marketplace", command: "Change lot price", detail: change, source: "auto-price" })
-    }
-    state.autoValue = next
-    state.autoNextAt = minute + C.AUTO_PRICE_EVERY_MINUTES
-  }
-  state.price = marketPrice(state, settings)
-  state.demandFactor = demandFactorFor(state.price, state.competitor)
-  const demandPerHour = C.BASE_DEMAND_PER_HOUR * onlineFactor * state.demandFactor
-  const ordersPerMinute = demandPerHour / ((C.ORDER_MIN + C.ORDER_MAX) / 2) / 60
-  // With fewer coins in the bank than the smallest order, the lot is not listed and no buyer comes.
-  const listed = state.bank >= C.ORDER_MIN
-  if (listed && random(state) < ordersPerMinute) {
-    const size = Math.round(C.ORDER_MIN + random(state) * (C.ORDER_MAX - C.ORDER_MIN))
-    if (state.bank >= size) {
-      const euros = size * state.price
-      state.bank -= size
-      state.cash += euros
-      addTo("revenue", euros, state.today, state.hour, state.totals)
-      addTo("coinsSold", size, state.today, state.hour, state.totals)
-      addTo("orders", 1, state.today, state.hour, state.totals)
-      state.orders.unshift({ id: state.nextOrder++, minute, coins: size, price: state.price, euros })
-      if (state.orders.length > C.MAX_ORDERS_KEPT) state.orders.length = C.MAX_ORDERS_KEPT
-      if (verbose) logEvent(state, `Marketplace order #${state.orders[0].id}: ${panelCoins(size)} for ${formatCash(euros)}`, "money", "", "market")
-    } else {
-      addTo("missedOrders", 1, state.today, state.hour, state.totals)
-      if (verbose) {
-        logEvent(state, `A buyer wanted ${panelCoins(size)}, but the bank had only ${panelCoins(state.bank)}`, "warn", "", "missed")
-      }
-    }
-  }
+  // 4. The marketplace: auto-price, buyers, deliveries, confirmations and refunds.
+  marketMinute(state, marketHooks(state, verbose), onlineFactor)
 
   // 6. Averages and samples for the charts.
   state.hour.onlineSum += state.online
@@ -827,7 +761,11 @@ export function rentAccount(state, settings, days) {
   const used = new Set(state.accounts.map((account) => account.slot))
   let slot = 0
   while (used.has(slot)) slot += 1
-  const account = newAccount(state, slot, state.minute, state.minute + days * MINUTES_PER_DAY)
+  // The very first account of a game is a good one, so a new player sees a profit soon.
+  const first = !state.rentedTotal
+  const account = newAccount(state, slot, state.minute, state.minute + days * MINUTES_PER_DAY, { noSellOff: first })
+  if (first) account.skill = Math.max(account.skill, 1.05)
+  state.rentedTotal = (state.rentedTotal ?? 0) + 1
   const proxy = state.proxies.find((item) => item.slot === null)
   if (proxy) linkProxy(state, account, proxy)
   state.accounts.push(account)
@@ -1049,41 +987,31 @@ export function setBotItems(state, settings, slot, items) {
 
 // "Change price" on the Marketplace tab. `price` is per unit (1 000 coins). A change of more than 30%
 // needs confirm: true, like the real panel. The caller stores the new price in the settings.
-export function checkLotPrice(state, settings, price, confirm = false) {
-  if (!(price >= C.PRICE_MIN && price <= C.PRICE_MAX)) {
-    return {
-      ok: false,
-      error: `The price must be between ${formatPerMillion(C.PRICE_MIN)} and ${formatPerMillion(C.PRICE_MAX)} per 1M coins.`,
-    }
-  }
-  const current = marketPrice(state, settings)
-  if (Math.abs(price - current) < 1e-9) return { ok: false, error: "This is already the lot price." }
-  const change = Math.abs(price - current) / current
-  if (change > C.PRICE_CONFIRM_CHANGE && !confirm) {
-    return { ok: false, needsConfirm: true, error: `That is a ${Math.round(change * 100)}% change. Press again to confirm.` }
-  }
-  state.priceChange = { from: current, to: price, minute: state.minute }
-  logEvent(state, `Lot price changed: ${formatPerMillion(current)} → ${formatPerMillion(price)} per 1M coins`, "info", "", "settings")
-  return { ok: true }
+// Marketplace actions. Prices are euros per 1M coins.
+export function changeLotPrice(state, settings, price, confirm = false) {
+  return marketChangePrice(state, price, confirm)
 }
 
-// Auto-price settings: min and max per unit. Turning it on picks a price at once.
-export function checkAutoPrice(state, settings, { enabled, min, max }) {
-  if (!(min >= C.PRICE_MIN && max <= C.PRICE_MAX && min <= max)) {
-    return {
-      ok: false,
-      error: `Min and max must be between ${formatPerMillion(C.PRICE_MIN)} and ${formatPerMillion(C.PRICE_MAX)}, and min not above max.`,
-    }
-  }
-  state.autoValue = null
-  state.autoNextAt = state.minute
-  if (enabled) {
-    state.autoValue = autoPriceFor(state, { ...settings, autoMin: min, autoMax: max })
-    state.autoNextAt = state.minute + C.AUTO_PRICE_EVERY_MINUTES
-  }
-  const range = `${formatPerMillion(min)}–${formatPerMillion(max)}`
-  logEvent(state, enabled ? `Auto-price on, ${range} per 1M coins` : "Auto-price off", "info", "", "settings")
-  return { ok: true }
+export function setAutoPrice(state, settings, next) {
+  return marketSetAutoPrice(state, next)
+}
+
+export function setStockLimit(state, settings, units) {
+  return marketSetStockLimit(state, units)
+}
+
+// Called like the other actions; it needs no settings.
+export function withdrawMarket(state) {
+  const result = marketWithdraw(state)
+  if (result.ok) logEvent(state, `Withdrew €${result.amount.toFixed(2)} from the marketplace to cash`, "money", "", "withdraw")
+  return result
+}
+
+export function setAccountMarket(state, settings, slot, on) {
+  const account = findAccount(state, slot)
+  if (!account) return GONE
+  botEvent(state, account, "command", on ? "Marketplace on: sells free coins" : "Marketplace off: keeps its coins", true)
+  return marketSetAccount(state, account, on)
 }
 
 // Moving to a bigger server is a purchase, so it needs cash above zero. Moving down is always allowed.
@@ -1092,11 +1020,11 @@ export function changeServer(state, settings, vpsId) {
   const next = vpsById(vpsId)
   const current = vpsById(settings.vps)
   if (next.id === current.id) return { ok: false, error: "This plan is already active." }
-  if (next.costPerMonth > current.costPerMonth && state.cash <= 0) {
+  if (next.costPerWeek > current.costPerWeek && state.cash <= 0) {
     return { ok: false, error: "Not enough cash to move to a bigger server." }
   }
   state.serverSince = state.minute
-  const verb = next.costPerMonth > current.costPerMonth ? "upgraded" : "moved"
+  const verb = next.costPerWeek > current.costPerWeek ? "upgraded" : "moved"
   logEvent(state, `Server ${verb} to plan ${next.id} (${next.ramGb} GB RAM, ${next.cores} cores)`, "info", "", "server")
   return { ok: true }
 }
@@ -1172,7 +1100,9 @@ function summarizeAccount(state, account) {
     items,
     revenue24: sum(account.revenueHours) + account.revenueNow,
     revenueHours: [...account.revenueHours, account.revenueNow],
-    freeForMarket: Math.max(0, coins - C.FREE_THRESHOLD),
+    freeForMarket: freeOf(state, account),
+    threshold: account.threshold,
+    marketOn: account.marketOn,
     memoryMb: memoryOf(account, minute),
     rentUntil: account.rentUntil,
     rentDaysLeft: Math.max(0, (account.rentUntil - minute) / MINUTES_PER_DAY),
@@ -1285,8 +1215,7 @@ export function summarize(state, settings) {
     salesM: sumHistory(last24.slice(1), "salesM") + state.hour.salesM,
   }
   const totalProfit = state.totals.revenue - state.totals.costs
-  // Worked out here too, so a price change shows at once even while the clock is paused.
-  const price = marketPrice(state, settings)
+  const market = summarizeMarket(state)
   const days = (minute - C.START_MINUTE) / MINUTES_PER_DAY
 
   return {
@@ -1336,18 +1265,8 @@ export function summarize(state, settings) {
       C.DISK_SYSTEM_GB + accounts.length * C.DISK_PER_ACCOUNT_GB + days * C.DISK_LOG_GB_PER_DAY
     ),
     uptimeMinutes: minute - state.serverSince,
-    price,
-    competitor: state.competitor,
-    competitorName: state.competitorName,
-    demandFactor: demandFactorFor(price, state.competitor),
-    sellers: state.sellers.map((seller) => ({
-      ...seller,
-      counted: seller.online && seller.instant && seller.reviews >= C.COMPETITOR_MIN_REVIEWS,
-    })),
-    orders: state.orders.slice(0, 60),
-    days: state.days.slice(),
-    priceChange: state.priceChange,
-    autoNextAt: settings.autoPrice ? state.autoNextAt : null,
+    market,
+    price: market.price,
     freeOnAccounts: sum(accounts.map((account) => account.freeForMarket)),
     largestFree: Math.max(0, ...accounts.map((account) => account.freeForMarket)),
     samples: state.samples.slice(),
