@@ -11,8 +11,10 @@ export default function RentDialog({ open, onOpenChange, view, account, onConfir
   const [days, setDays] = useState(14)
   const [error, setError] = useState("")
   const option = RENT_OPTIONS.find((item) => item.days === days)
+  // The "Reach €100 cash" goal gives 10% off rent.
+  const cost = (item) => Math.round(item.price * (view.rentFactor ?? 1) * 100) / 100
   const freeSlots = view.capacity - view.ramSlotsUsed
-  const tooExpensive = view.cash < option.price
+  const tooExpensive = view.cash < cost(option)
   const extending = Boolean(account)
 
   const confirm = () => {
@@ -52,9 +54,9 @@ export default function RentDialog({ open, onOpenChange, view, account, onConfir
               )}
             >
               <span className="font-semibold">{item.days} days</span>
-              <span className="font-panel-mono text-[15px] font-bold tabular-nums">{panelEur(item.price)}</span>
+              <span className="font-panel-mono text-[15px] font-bold tabular-nums">{panelEur(cost(item))}</span>
               <span className="font-panel-mono text-[12px] text-p-muted tabular-nums">
-                {panelEur(item.price / item.days)}/day
+                {panelEur(cost(item) / item.days)}/day
               </span>
             </button>
           ))}
@@ -97,7 +99,7 @@ export default function RentDialog({ open, onOpenChange, view, account, onConfir
             </Button>
           </DialogClose>
           <Button variant="panel" size="lg" className="px-4" disabled={tooExpensive} onClick={confirm}>
-            {extending ? "Extend" : "Rent"} for {panelEur(option.price)}
+            {extending ? "Extend" : "Rent"} for {panelEur(cost(option))}
           </Button>
         </div>
       </PanelDialogContent>

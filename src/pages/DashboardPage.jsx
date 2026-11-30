@@ -39,6 +39,8 @@ export default function DashboardPage() {
           onSetEnabled={actions.setEnabled}
           onRestart={actions.restart}
           onBuyProxy={() => openDialog("proxy")}
+          onGoals={() => openDialog("goals")}
+          onClaim={actions.claimGoal}
         />
       )
   }

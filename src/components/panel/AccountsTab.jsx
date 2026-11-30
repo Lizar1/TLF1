@@ -12,6 +12,7 @@ import { CardDivider, Coins, PanelCard, StatBlock } from "@/components/panel/Pan
 import ProgressBar from "@/components/panel/ProgressBar"
 import Segmented from "@/components/panel/Segmented"
 import StatusPill from "@/components/panel/StatusPill"
+import NextGoal from "@/components/panel/goals/NextGoal"
 import {
   LOT_SLOTS,
   NO_PROXY_BAN_MULTIPLIER,
@@ -255,11 +256,11 @@ function StatusCell({ account, onUpgrade }) {
 }
 
 // First screen of a new game: no accounts yet, so explain the three steps and offer the first rental.
-function FirstSteps({ cash, onRent }) {
+function FirstSteps({ cash, rentFactor, onRent }) {
   const cheapestRent = RENT_OPTIONS[0]
   const cheapestProxy = Math.min(...Object.values(PROXY_QUALITIES).map((plan) => plan.costPerMonth))
   const steps = [
-    `Rent an account: from ${panelEur(cheapestRent.price)} for ${cheapestRent.days} days. Its bot starts trading on the server.`,
+    `Rent an account: from ${panelEur(cheapestRent.price * rentFactor)} for ${cheapestRent.days} days. Its bot starts trading on the server.`,
     `Buy a proxy: from ${panelEur(cheapestProxy)} a month. Without one the bot is banned ${NO_PROXY_BAN_MULTIPLIER} times more often.`,
     "Let the bot earn coins, then sell them for euros on the Marketplace tab and grow from there.",
   ]
@@ -267,7 +268,7 @@ function FirstSteps({ cash, onRent }) {
     <EmptyState
       title="No accounts yet — rent your first account to start trading"
       action={
-        <Button variant="panel" size="lg" onClick={onRent} className="px-4">
+        <Button variant="panel" size="lg" onClick={onRent} className="px-4" data-tour="rent">
           <Plus aria-hidden="true" />
           Rent account
         </Button>
@@ -329,7 +330,7 @@ function AccountsTable({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRest
           aria-label="Filter accounts"
           className="h-10 w-full max-w-72 rounded-[10px] border-p-line bg-p-surface px-3.5 text-[15px] md:text-[15px]"
         />
-        <Button variant="panel" size="lg" onClick={onRent} className="ml-auto px-4">
+        <Button variant="panel" size="lg" onClick={onRent} className="ml-auto px-4" data-tour="rent">
           <Plus aria-hidden="true" />
           Rent account
         </Button>
@@ -429,12 +430,13 @@ function AccountsTable({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRest
 }
 
 // The "Accounts" tab: summary cards, server load and the accounts table.
-export default function AccountsTab({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRestart, onBuyProxy }) {
+export default function AccountsTab({ view, onRent, onExtend, onUpgrade, onSetEnabled, onRestart, onBuyProxy, onGoals, onClaim }) {
   const empty = view.accounts.length === 0
   return (
     <div className="flex flex-col gap-6">
       {/* A new game has nothing to show yet, so the first steps come first. */}
-      {empty && <FirstSteps cash={view.cash} onRent={onRent} />}
+      {empty && <FirstSteps cash={view.cash} rentFactor={view.rentFactor} onRent={onRent} />}
+      <NextGoal goals={view.goals} onOpen={onGoals} onClaim={onClaim} />
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
         <BalanceCard view={view} />
         <SalesCard view={view} />

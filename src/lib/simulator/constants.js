@@ -226,7 +226,6 @@ export const DAYS_KEPT = 365
 export const BOT_LOG_LINES = 500
 export const COMPETITOR_HISTORY_HOURS = 7 * 24
 
-export const GOAL_EUR = 50
 export const START_MINUTE = 8 * 60
 export const SPEEDS = [0, 1, 10, 100, 1000, 10000]
 // Small sales and per-bot messages are only written to the log at this speed or slower.

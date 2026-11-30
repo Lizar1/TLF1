@@ -2,6 +2,8 @@ import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import BuyProxyDialog from "@/components/panel/BuyProxyDialog"
 import ClockCheck from "@/components/panel/ClockCheck"
+import GoalToast from "@/components/panel/goals/GoalToast"
+import GoalsDrawer from "@/components/panel/goals/GoalsDrawer"
 import { PanelCard } from "@/components/panel/PanelCard"
 import PanelTopBar from "@/components/panel/PanelTopBar"
 import RentDialog from "@/components/panel/RentDialog"
@@ -48,6 +50,8 @@ export default function PanelShell({ title, children }) {
         onLogout={logOut}
         tab={tab}
         onTab={selectTab}
+        onGoals={() => openDialog("goals")}
+        onHelp={() => actions.setTour({ open: true, done: false, step: 0, skipped: false })}
       />
 
       <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-5">
@@ -61,6 +65,10 @@ export default function PanelShell({ title, children }) {
         )}
       </main>
       {new URLSearchParams(location.search).has("clockcheck") && <ClockCheck />}
+      {ready && <GoalToast goals={view.goals} onOpen={() => openDialog("goals")} />}
+      {dialog?.type === "goals" && (
+        <GoalsDrawer open onOpenChange={onOpenChange} goals={view.goals} onClaim={actions.claimGoal} />
+      )}
 
       {(dialog?.type === "rent" || extendAccount) && (
         <RentDialog

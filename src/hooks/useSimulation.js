@@ -8,6 +8,7 @@ import {
   cancelOrders,
   changeServer,
   changeLotPrice,
+  claimGoalReward,
   createSimulation,
   defaultSettings,
   extendRent,
@@ -25,6 +26,7 @@ import {
   setPaused,
   setSleeping,
   setStockLimit,
+  setTour as setTourState,
   stepMinute,
   summarize,
   transferToBank,
@@ -370,6 +372,13 @@ export function useSimulation() {
     setBotItems: (slot, items) => act({ target: botName(slot), command: "Save trading settings" }, setBotItems, slot, items),
     setItemForAll: (itemId, rule) =>
       act({ target: "all bots", command: "Items for all bots", detail: describeRule(itemId, rule) }, setItemForAll, itemId, rule),
+    claimGoal: (id) =>
+      act((result) => ({ target: "goals", command: "Claim reward", detail: result.ok ? result.goal.title : id }), claimGoalReward, id),
+    // The tour is not a game command, so it skips the command log.
+    setTour: (tour) => {
+      setTourState(simRef.current, settingsRef.current, tour)
+      refresh()
+    },
   }
 
   return { view, settings, speed, actions, ready, saveNow, measureClock }

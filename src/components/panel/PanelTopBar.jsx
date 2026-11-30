@@ -1,4 +1,4 @@
-import { Pause, RotateCcw } from "lucide-react"
+import { CircleHelp, Pause, RotateCcw, Target } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import Segmented from "@/components/panel/Segmented"
 import StatusPill from "@/components/panel/StatusPill"
@@ -32,7 +32,8 @@ function Logo() {
 }
 
 // Top bar of the accounts panel: title, simulation controls, user, theme switch, Log out, and the tabs.
-export default function PanelTopBar({ view, speed, onSpeed, onReset, theme, onTheme, username, onLogout, tab, onTab }) {
+export default function PanelTopBar({ view, speed, onSpeed, onReset, theme, onTheme, username, onLogout, tab, onTab, onGoals, onHelp }) {
+  const goalsReady = view.goals.filter((goal) => goal.status === "done").length
   return (
     <header className="sticky top-0 z-30 border-b border-p-line bg-p-bg">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-3 px-4 pt-3 pb-1 sm:px-5">
@@ -41,7 +42,12 @@ export default function PanelTopBar({ view, speed, onSpeed, onReset, theme, onTh
           <span className="text-[21px] font-bold tracking-tight whitespace-nowrap">Accounts panel</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2" aria-label="Simulation controls" role="group">
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2"
+          aria-label="Simulation controls"
+          role="group"
+          data-tour="controls"
+        >
           <span className="font-panel-mono text-[15px] font-semibold whitespace-nowrap tabular-nums">{view.clock}</span>
           <Segmented value={speed} onChange={onSpeed} options={SPEED_OPTIONS} label="Simulation speed" size="sm" />
           <span className="flex items-baseline gap-1.5 whitespace-nowrap">
@@ -64,6 +70,21 @@ export default function PanelTopBar({ view, speed, onSpeed, onReset, theme, onTh
             <span className="font-semibold">{username}</span>
             <span className="text-p-muted"> · demo</span>
           </span>
+          <Button variant="panel-outline" size="lg" onClick={onGoals} className="relative gap-1.5 px-3.5" data-tour="goals">
+            <Target aria-hidden="true" />
+            Goals
+            {goalsReady > 0 && (
+              <span
+                aria-label={`${goalsReady} rewards to claim`}
+                className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-p-good px-1 font-panel-mono text-[12px] font-bold text-white"
+              >
+                {goalsReady}
+              </span>
+            )}
+          </Button>
+          <Button variant="panel-outline" size="icon-lg" onClick={onHelp} aria-label="Open the ops assistant tour" title="Ops assistant">
+            <CircleHelp aria-hidden="true" />
+          </Button>
           <Segmented value={theme} onChange={onTheme} options={THEME_OPTIONS} label="Colour theme" />
           <Button variant="panel-outline" size="lg" onClick={onLogout} className="px-4">
             Log out
@@ -82,6 +103,7 @@ export default function PanelTopBar({ view, speed, onSpeed, onReset, theme, onTh
             type="button"
             role="tab"
             aria-selected={tab === item.id}
+            data-tour={`tab-${item.id}`}
             onClick={() => onTab(item.id)}
             className={cn(
               "relative h-12 shrink-0 rounded-t-md px-4 text-[16px] font-medium whitespace-nowrap text-p-muted transition-colors outline-none hover:text-p-fg focus-visible:ring-2 focus-visible:ring-p-accent/50",

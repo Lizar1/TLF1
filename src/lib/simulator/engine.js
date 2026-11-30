@@ -25,6 +25,7 @@ import {
   withdraw as marketWithdraw,
 } from "./market.js"
 import { draw, noise, random } from "./random.js"
+import { checkGoals, claimGoal, rentPriceFactor, rewardLabel, summarizeGoals } from "./goals.js"
 
 const MINUTES_PER_DAY = 1440
 
@@ -194,7 +195,11 @@ export function createSimulation(seed = 20261123, settings = defaultSettings()) 
     samples: [],
     events: [],
     nextEventId: 1,
-    goalReached: false,
+    goals: {},
+    perks: {},
+    firstRentMinute: null,
+    lastBanMinute: null,
+    serverUpgraded: false,
   }
   // A new game starts empty: no accounts, no proxies, no history. Charts fill in as time passes.
   // Only the item prices on the auction have a first sample, because the market exists without you.
@@ -266,6 +271,11 @@ export function capacityOf(vps) {
 
 export function rentOption(days) {
   return C.RENT_OPTIONS.find((option) => option.days === days)
+}
+
+// Rent price after perks, rounded to cents.
+export function rentCost(state, option) {
+  return Math.round(option.price * rentPriceFactor(state) * 100) / 100
 }
 
 export function dayOf(minute) {
@@ -684,6 +694,7 @@ export function stepMinute(state, settings) {
       }
       account.bannedUntil = minute + C.REPLACE_MINUTES
       account.status = "banned"
+      state.lastBanMinute = minute
       account.note = "Waiting for a new account"
       addTo("bans", 1, state.today, state.totals)
       state.totals.lostCoins += lost
@@ -736,9 +747,8 @@ export function stepMinute(state, settings) {
   }
   if (state.minute % MINUTES_PER_DAY === 0) closeDay(state)
 
-  if (!state.goalReached && state.totals.revenue - state.totals.costs >= C.GOAL_EUR) {
-    state.goalReached = true
-    logEvent(state, `Goal reached: €${C.GOAL_EUR} total profit`, "good", "", "game")
+  for (const goal of checkGoals(state)) {
+    logEvent(state, `Goal done: ${goal.title}. Claim ${rewardLabel(goal.reward)} on the Goals panel`, "good", "", "goal")
   }
 }
 
@@ -756,7 +766,8 @@ export function rentAccount(state, settings, days) {
   if (state.accounts.length >= C.MAX_ACCOUNTS) {
     return { ok: false, error: `The panel holds at most ${C.MAX_ACCOUNTS} accounts.` }
   }
-  if (state.cash < option.price) return { ok: false, error: "Not enough cash." }
+  const price = rentCost(state, option)
+  if (state.cash < price) return { ok: false, error: "Not enough cash." }
 
   const used = new Set(state.accounts.map((account) => account.slot))
   let slot = 0
@@ -764,15 +775,18 @@ export function rentAccount(state, settings, days) {
   // The very first account of a game is a good one, so a new player sees a profit soon.
   const first = !state.rentedTotal
   const account = newAccount(state, slot, state.minute, state.minute + days * MINUTES_PER_DAY, { noSellOff: first })
-  if (first) account.skill = Math.max(account.skill, 1.05)
+  if (first) {
+    account.skill = Math.max(account.skill, 1.05)
+    state.firstRentMinute = state.minute
+  }
   state.rentedTotal = (state.rentedTotal ?? 0) + 1
   const proxy = state.proxies.find((item) => item.slot === null)
   if (proxy) linkProxy(state, account, proxy)
   state.accounts.push(account)
   state.accounts.sort((a, b) => a.slot - b.slot)
-  addCost(state, "costRent", option.price)
+  addCost(state, "costRent", price)
   const proxyText = proxy ? `, proxy ${proxy.id}` : ", no free proxy"
-  botEvent(state, account, "rent", `Rented for ${days} days (−${formatCash(option.price)})${proxyText}`, true)
+  botEvent(state, account, "rent", `Rented for ${days} days (−${formatCash(price)})${proxyText}`, true)
   allocate(state, settings)
   return { ok: true, name: account.name }
 }
@@ -781,10 +795,11 @@ export function extendRent(state, settings, slot, days) {
   const option = rentOption(days)
   const account = findAccount(state, slot)
   if (!option || !account) return GONE
-  if (state.cash < option.price) return { ok: false, error: "Not enough cash." }
+  const price = rentCost(state, option)
+  if (state.cash < price) return { ok: false, error: "Not enough cash." }
   account.rentUntil += days * MINUTES_PER_DAY
-  addCost(state, "costRent", option.price)
-  botEvent(state, account, "rent", `Rent extended by ${days} days (−${formatCash(option.price)})`, true)
+  addCost(state, "costRent", price)
+  botEvent(state, account, "rent", `Rent extended by ${days} days (−${formatCash(price)})`, true)
   return { ok: true }
 }
 
@@ -1024,8 +1039,21 @@ export function changeServer(state, settings, vpsId) {
     return { ok: false, error: "Not enough cash to move to a bigger server." }
   }
   state.serverSince = state.minute
+  if (next.costPerWeek > current.costPerWeek) state.serverUpgraded = true
   const verb = next.costPerWeek > current.costPerWeek ? "upgraded" : "moved"
   logEvent(state, `Server ${verb} to plan ${next.id} (${next.ramGb} GB RAM, ${next.cores} cores)`, "info", "", "server")
+  return { ok: true }
+}
+
+export function claimGoalReward(state, settings, id) {
+  const result = claimGoal(state, id)
+  if (result.ok) logEvent(state, `Goal reward claimed: ${result.goal.title} (${rewardLabel(result.goal.reward)})`, "good", "", "goal")
+  return result
+}
+
+// The onboarding tour and dismissed hints are saved with the game.
+export function setTour(state, settings, tour) {
+  state.tour = { ...(state.tour ?? {}), ...tour }
   return { ok: true }
 }
 
@@ -1284,6 +1312,9 @@ export function summarize(state, settings) {
     recentHistory: state.history.slice(-48),
     events: state.events.slice(0, 200),
     commands: state.commands.slice(0, 200),
-    goal: { target: C.GOAL_EUR, reached: state.goalReached },
+    goals: summarizeGoals(state),
+    perks: { ...(state.perks ?? {}) },
+    rentFactor: rentPriceFactor(state),
+    tour: { step: 0, done: false, open: true, ...(state.tour ?? {}) },
   }
 }
