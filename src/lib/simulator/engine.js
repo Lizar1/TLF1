@@ -747,6 +747,12 @@ export function stepMinute(state, settings) {
   }
   if (state.minute % MINUTES_PER_DAY === 0) closeDay(state)
 
+  updateGoals(state)
+}
+
+// Marks finished goals and writes them to the event log. Runs every game minute and after each
+// player action, so a goal also finishes while the clock is paused.
+export function updateGoals(state) {
   for (const goal of checkGoals(state)) {
     logEvent(state, `Goal done: ${goal.title}. Claim ${rewardLabel(goal.reward)} on the Goals panel`, "good", "", "goal")
   }

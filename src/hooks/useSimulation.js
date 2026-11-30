@@ -30,6 +30,7 @@ import {
   stepMinute,
   summarize,
   transferToBank,
+  updateGoals,
   withdrawMarket,
 } from "@/lib/simulator/engine"
 import { panelCoins, panelEur } from "@/lib/simulator/format"
@@ -38,7 +39,8 @@ import { getUsername } from "@/lib/auth"
 
 // The same seed on every reset, so runs can be compared fairly.
 const SEED = 20261123
-const DEFAULT_SPEED = 100
+// A new game starts paused: the first step of the ops assistant tour asks the player to pick 100×.
+const DEFAULT_SPEED = 0
 const UI_UPDATE_MS = 100
 const GAME_MS_PER_MINUTE = 60000
 // Time spent stepping the simulation per animation frame. Game time that does not fit is kept as a
@@ -278,6 +280,7 @@ export function useSimulation() {
     (entry, action, ...args) => {
       const result = action(simRef.current, settingsRef.current, ...args)
       record(typeof entry === "function" ? entry(result) : entry, result)
+      updateGoals(simRef.current)
       refresh()
       return result
     },
@@ -288,6 +291,7 @@ export function useSimulation() {
     (vpsId) => {
       const result = changeServer(simRef.current, settingsRef.current, vpsId)
       record({ target: "server", command: "Change server", detail: `plan ${vpsId}` }, result)
+      updateGoals(simRef.current)
       if (result.ok) commit({ ...settingsRef.current, vps: vpsId })
       else refresh()
       return result
@@ -305,6 +309,8 @@ export function useSimulation() {
   const reset = useCallback(async () => {
     const next = defaultSettings()
     pendingRef.current = 0
+    speedRef.current = DEFAULT_SPEED
+    setSpeedState(DEFAULT_SPEED)
     simRef.current = startSimulation(next)
     settingsRef.current = next
     setSettingsState(next)

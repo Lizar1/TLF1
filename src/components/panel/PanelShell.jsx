@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import BuyProxyDialog from "@/components/panel/BuyProxyDialog"
 import ClockCheck from "@/components/panel/ClockCheck"
 import GoalToast from "@/components/panel/goals/GoalToast"
+import OpsAssistant from "@/components/panel/OpsAssistant"
 import GoalsDrawer from "@/components/panel/goals/GoalsDrawer"
 import { PanelCard } from "@/components/panel/PanelCard"
 import PanelTopBar from "@/components/panel/PanelTopBar"
@@ -51,7 +52,7 @@ export default function PanelShell({ title, children }) {
         tab={tab}
         onTab={selectTab}
         onGoals={() => openDialog("goals")}
-        onHelp={() => actions.setTour({ open: true, done: false, step: 0, skipped: false })}
+        onHelp={() => actions.setTour(view.tour.done ? { open: true, done: false, step: 0 } : { open: true })}
       />
 
       <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-5">
@@ -66,6 +67,16 @@ export default function PanelShell({ title, children }) {
       </main>
       {new URLSearchParams(location.search).has("clockcheck") && <ClockCheck />}
       {ready && <GoalToast goals={view.goals} onOpen={() => openDialog("goals")} />}
+      {ready && (
+        <OpsAssistant
+          view={view}
+          speed={speed}
+          tab={tab}
+          onDashboard={location.pathname === "/app/dashboard"}
+          dialog={dialog}
+          actions={{ setTour: actions.setTour, selectTab, openDialog }}
+        />
+      )}
       {dialog?.type === "goals" && (
         <GoalsDrawer open onOpenChange={onOpenChange} goals={view.goals} onClaim={actions.claimGoal} />
       )}

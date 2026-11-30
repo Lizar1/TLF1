@@ -192,7 +192,7 @@ export default function ProxiesTab({ view, actions, onBuy }) {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-[22px] font-bold tracking-tight">Proxies</h1>
-        <Button variant="panel" size="lg" onClick={onBuy} className="ml-auto px-4">
+        <Button variant="panel" size="lg" onClick={onBuy} className="ml-auto px-4" data-tour="buy-proxy">
           <Plus aria-hidden="true" />
           Buy proxy
         </Button>
@@ -202,7 +202,7 @@ export default function ProxiesTab({ view, actions, onBuy }) {
         <EmptyState
           title="No proxies yet"
           action={
-            <Button variant="panel" size="lg" onClick={onBuy} className="px-4">
+            <Button variant="panel" size="lg" onClick={onBuy} className="px-4" data-tour="buy-proxy">
               <Plus aria-hidden="true" />
               Buy proxy
             </Button>
