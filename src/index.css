@@ -1,4 +1,5 @@
 @import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400..700&family=Onest:wght@400..700&display=swap");
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -10,6 +11,28 @@
   /* One typeface for everything. Geist is bundled with the project and steps in if Manrope cannot load. */
   --font-sans: 'Manrope', 'Geist Variable', system-ui, sans-serif;
   --font-heading: var(--font-sans);
+  /* Accounts panel (the simulator dashboard). Its colours are defined on .panel below. */
+  --font-panel: "Onest", system-ui, sans-serif;
+  --font-panel-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --color-p-bg: var(--p-bg);
+  --color-p-surface: var(--p-surface);
+  --color-p-surface-2: var(--p-surface-2);
+  --color-p-line: var(--p-line);
+  --color-p-fg: var(--p-fg);
+  --color-p-muted: var(--p-muted);
+  --color-p-accent: var(--p-accent);
+  --color-p-accent-fg: var(--p-accent-fg);
+  --color-p-accent-soft: var(--p-accent-soft);
+  --color-p-good: var(--p-good);
+  --color-p-good-soft: var(--p-good-soft);
+  --color-p-warn: var(--p-warn);
+  --color-p-warn-soft: var(--p-warn-soft);
+  --color-p-bad: var(--p-bad);
+  --color-p-bad-soft: var(--p-bad-soft);
+  --color-p-c1: var(--p-c1);
+  --color-p-c2: var(--p-c2);
+  --color-p-bar: var(--p-bar);
+  --shadow-panel: var(--p-shadow);
   --text-hero: clamp(2.25rem, 1.2rem + 4.6vw, 4.5rem);
   --text-hero--line-height: 1.05;
   --text-stat: clamp(2.75rem, 1.6rem + 4.4vw, 5.5rem);
@@ -31,6 +54,7 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -76,6 +100,8 @@
   --accent: #2a2a2a;
   --accent-foreground: #ffffff;
   --destructive: #ff6b6b;
+  /* Green for money going up in the business simulator. */
+  --success: #4ade80;
   --border: #2a2a2a;
   --input: #3a3a3a;
   --ring: #ffffff;
@@ -96,6 +122,106 @@
   --sidebar-ring: #ffffff;
 }
 
+/*
+  Accounts panel theme, copied from the real operations panel.
+  The names carry a "p-" prefix and live on .panel only, so the landing page keeps its own colours.
+  Inside the panel the shared shadcn tokens point at the panel colours, so Button, Input and Dialog match.
+  data-theme is "light", "dark" or "system" (follows the device).
+*/
+.panel {
+  --p-bg: #f2f6f6;
+  --p-surface: #fff;
+  --p-surface-2: #e8efef;
+  --p-line: #d4dfdf;
+  --p-fg: #12201f;
+  --p-muted: #587070;
+  --p-accent: #0e7c86;
+  --p-accent-fg: #fff;
+  --p-accent-soft: #d9eff1;
+  --p-good: #17784a;
+  --p-good-soft: #dcf2e5;
+  --p-warn: #8f5f00;
+  --p-warn-soft: #faebc8;
+  --p-bad: #bf3328;
+  --p-bad-soft: #fadfdb;
+  --p-c1: #008c9a;
+  --p-c2: #c2570c;
+  --p-bar: #0e7c86;
+  --p-shadow: 0 1px 2px #12201f0f, 0 6px 20px #12201f0f;
+  color-scheme: light;
+}
+
+.panel[data-theme="dark"] {
+  --p-bg: #0c1415;
+  --p-surface: #132022;
+  --p-surface-2: #1a2b2d;
+  --p-line: #263c3e;
+  --p-fg: #e3eeed;
+  --p-muted: #8ea6a5;
+  --p-accent: #3fc5d0;
+  --p-accent-fg: #05191b;
+  --p-accent-soft: #113a3e;
+  --p-good: #4cc38a;
+  --p-good-soft: #12352a;
+  --p-warn: #e5b542;
+  --p-warn-soft: #3a3012;
+  --p-bad: #ff7d73;
+  --p-bad-soft: #42201e;
+  --p-c1: #1aa7b4;
+  --p-c2: #d9772b;
+  --p-bar: #3fc5d0;
+  --p-shadow: 0 1px 2px #0006, 0 8px 24px #00000059;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  .panel[data-theme="system"] {
+    --p-bg: #0c1415;
+    --p-surface: #132022;
+    --p-surface-2: #1a2b2d;
+    --p-line: #263c3e;
+    --p-fg: #e3eeed;
+    --p-muted: #8ea6a5;
+    --p-accent: #3fc5d0;
+    --p-accent-fg: #05191b;
+    --p-accent-soft: #113a3e;
+    --p-good: #4cc38a;
+    --p-good-soft: #12352a;
+    --p-warn: #e5b542;
+    --p-warn-soft: #3a3012;
+    --p-bad: #ff7d73;
+    --p-bad-soft: #42201e;
+    --p-c1: #1aa7b4;
+    --p-c2: #d9772b;
+    --p-bar: #3fc5d0;
+    --p-shadow: 0 1px 2px #0006, 0 8px 24px #00000059;
+    color-scheme: dark;
+  }
+}
+
+.panel {
+  --background: var(--p-bg);
+  --foreground: var(--p-fg);
+  --card: var(--p-surface);
+  --card-foreground: var(--p-fg);
+  --popover: var(--p-surface);
+  --popover-foreground: var(--p-fg);
+  --primary: var(--p-accent);
+  --primary-foreground: var(--p-accent-fg);
+  --secondary: var(--p-surface-2);
+  --secondary-foreground: var(--p-fg);
+  --muted: var(--p-surface-2);
+  --muted-foreground: var(--p-muted);
+  --accent: var(--p-accent-soft);
+  --accent-foreground: var(--p-fg);
+  --destructive: var(--p-bad);
+  --border: var(--p-line);
+  --input: var(--p-line);
+  --ring: var(--p-accent);
+  font-family: var(--font-panel);
+  color: var(--p-fg);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -107,5 +233,26 @@
 
   html {
     @apply font-sans;
+  }
+}
+
+/* Confetti in the business simulator when the profit goal is reached. */
+@keyframes sim-confetti {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, -5vh, 0) rotate(0deg);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--confetti-drift, 0), 100vh, 0) rotate(720deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [style*="sim-confetti"] {
+    animation: none !important;
   }
 }
