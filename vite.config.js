@@ -24,5 +24,8 @@ export default defineConfig({
     port: 5173,
     // Stop with an error if port 5173 is busy, instead of silently moving to another port.
     strictPort: true,
+    proxy: {
+      "/api": "http://127.0.0.1:8000",
+    },
   },
 })

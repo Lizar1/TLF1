@@ -1,9 +1,8 @@
 // Business facts and addresses used by the site.
 
-// Address of the backend. It runs on the same computer as this site, on port 8000.
-// It is built from the address the page was opened on, so forms also work when
-// someone opens the site from another device on the same network.
-export const API_BASE = `${window.location.protocol}//${window.location.hostname}:8000`
+// Backend base URL. Defaults to same-origin ("") so API requests work behind HTTPS
+// reverse proxies and on any local port; VITE_API_BASE can override for separate backends.
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/+$/, "")
 
 export const config = {
   brandName: "Virtual Currency",
